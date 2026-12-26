@@ -1,0 +1,21 @@
+# The core's file: core/scripts/converge.mjs writes it from the starter kit at each sync. To keep a change of the project's own, take this line out and name the file in core-manifest.md's "Differences".
+# Nothing personal, ever (floor rule 11): the core's check, called with the one secret it needs, PERSONAL_TERMS, which
+# the owner sets in the repository's Actions secrets. In a private repository, as the starter kit writes it, on a pull
+# request only once it is no draft (core/scripts/kit-files.mjs, READY_ONLY).
+name: Personal terms
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: HaakTuah/agent-core/.github/workflows/personal-terms.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
+    secrets:
+      PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
