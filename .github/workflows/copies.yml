@@ -1,0 +1,22 @@
+# The core's file: core/scripts/converge.mjs writes it from the starter kit at each sync. To keep a change of the project's own, take this line out and name the file in core-manifest.md's "Differences".
+# The copies, pointer, reading-size and workflow checks (one fact, one place; read little: the core's
+# roles/shared/how-to-work.md), the core's, with this project's config (checks/copies.json) and marks (checks/sizes.json),
+# on every pull request and push to main, docs-only changes included, since the rule files are what they guard most
+# (in a private repository, as the starter kit writes it, on a pull request only once it is no draft: core/scripts/
+# kit-files.mjs, READY_ONLY). Read-only.
+name: copies
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  copies:
+    uses: HaakTuah/agent-core/.github/workflows/copies.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
+    with:
+      config: checks/copies.json
+      sizes: checks/sizes.json

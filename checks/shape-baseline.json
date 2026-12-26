@@ -1,0 +1,19 @@
+{
+  "reads": [
+    "javascript",
+    "jsx",
+    "javascript-tree",
+    "csharp",
+    "csharp-tree",
+    "python",
+    "python-tree",
+    "scripts",
+    "screens",
+    "clocks",
+    "processes",
+    "skips",
+    "changes",
+    "inputs"
+  ],
+  "listed": {}
+}

@@ -1,0 +1,45 @@
+name: Observer
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: observer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select regression tests
+        env:
+          SELECT_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          SELECT_PASSED: ${{ github.event_name == 'push' && github.run_attempt == '1' && 'build' || '' }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node core/scripts/select.mjs --env RUN ${SELECT_PASSED:+--passed "$SELECT_PASSED"}
+      - name: Run offline tests
+        if: >-
+          env.RUN == 'all' ||
+          contains(env.RUN, ' tests/observer.c ') ||
+          contains(env.RUN, ' tests/test_setup.py ') ||
+          contains(env.RUN, ' tests/test_verify.py ') ||
+          contains(env.RUN, ' tests/test_party_trial.py ')
+        run: make test
+      - name: Build the packager from verified sources
+        run: make setup
+      - name: Package and check the observer
+        run: make package LLVM=18

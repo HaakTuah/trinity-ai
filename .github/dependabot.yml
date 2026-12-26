@@ -1,0 +1,19 @@
+# The core's file: core/scripts/converge.mjs writes it from the starter kit at each sync. To keep a change of the project's own, take this line out and name the file in core-manifest.md's "Differences".
+# Dependabot version updates (the core's tasks/updates.md; floor rule 17), into main. A release is proposed only a
+# week after it came out (cooldown), so a bad release is usually pulled first. The core's workflows are left out: only
+# a sync PR moves their pins.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "HaakTuah/agent-core*"
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"] # a new major is its own PR (core/tasks/updates.md)

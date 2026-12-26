@@ -1,0 +1,8 @@
+{
+  "ships": [],
+  "audit": "checks/licences-audit.json",
+  "scan": {
+    "served": [],
+    "skip": []
+  }
+}
