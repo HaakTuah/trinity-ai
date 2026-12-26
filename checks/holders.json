@@ -2,8 +2,11 @@
   "holders": {
     "SECURITY.md: The protected files": "none",
     "SECURITY.md: the trusted builder": "none",
-    "SECURITY.md: the rule files": "none",
-    "SECURITY.md: the checks on the work": "none",
+    "SECURITY.md: the rule files": [
+      "check: core/scripts/copies.mjs, in part",
+      "check: core/scripts/pointers.mjs, in part"
+    ],
+    "SECURITY.md: the checks on the work": "check: core/scripts/pointers.mjs, in part",
     "SECURITY.md: Untrusted input, and its checks": [
       "check: tests/observer.c, in part",
       "check: tests/test_setup.py, in part",
