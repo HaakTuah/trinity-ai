@@ -1,4 +1,6 @@
 """Prepare a local packaging tool and the two MP3 name/address tables."""
+# Last line: yes
+# Done: Reject missing, linked or unpinned inputs before parsing or compiling them.
 
 import hashlib
 import subprocess
@@ -31,7 +33,8 @@ SOURCES = {
 def check(path, size, digest):
     if (path.is_symlink() or not path.is_file() or path.stat().st_size != size
             or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
-        raise SystemExit(f"Invalid {path.name}. Check the source and rebuild the cache.")
+        raise SystemExit(f"Invalid build input {path.name}. Mend: Verify its source and digest in tools/setup.py "
+                         "or tools/live.py, remove only the bad cache entry and repeat the command.")
 
 
 def fetch(url, path, size, digest):

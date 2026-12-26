@@ -49,7 +49,7 @@ class PackageChecks(unittest.TestCase):
                 for name, payload in files.items():
                     archive.writestr(name, payload)
             verify_archive(path, files)
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(SystemExit, r"archive contents\. Mend: .*payloads"):
                 verify_archive(path, {**files, "mod_binary.bin": b"other"})
             with ZipFile(path, "a") as archive:
                 archive.writestr("../extra", b"")

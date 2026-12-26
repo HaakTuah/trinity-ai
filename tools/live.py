@@ -1,4 +1,6 @@
 """Exercise the freshly compiled hooks through Trinity's pinned LiveRecomp."""
+# Last line: yes
+# Done: Run only the fresh package matching this build's digest and verified test inputs.
 
 import hashlib
 import io
@@ -69,7 +71,8 @@ def main():
     package = (BUILD / NAME).read_bytes()
     receipt = f"{hashlib.sha256(package).hexdigest()}  {BUILD / NAME}"
     if not result.rstrip().endswith(receipt):
-        raise SystemExit("Fresh package checksum mismatch.")
+        raise SystemExit("LiveRecomp package checksum mismatch. Mend: Stop concurrent builds and retry "
+                         "python3 -B -m tools.live in a private checkout.")
     print(receipt, flush=True)
     with TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)

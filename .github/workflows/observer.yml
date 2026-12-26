@@ -1,3 +1,5 @@
+# Last line: yes
+# Done: Fail on an unsuccessful test selection, regression run, tool build or package check.
 name: Observer
 
 on:
@@ -30,7 +32,11 @@ jobs:
           SELECT_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           SELECT_PASSED: ${{ github.event_name == 'push' && github.run_attempt == '1' && 'build' || '' }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: node core/scripts/select.mjs --env RUN ${SELECT_PASSED:+--passed "$SELECT_PASSED"}
+        run: |
+          node core/scripts/select.mjs --env RUN ${SELECT_PASSED:+--passed "$SELECT_PASSED"} || {
+            echo 'Observer selection failed. Mend: Check the base checkout and checks/shape.json, then rerun selection.' >&2
+            exit 1
+          }
       - name: Run offline tests
         if: >-
           env.RUN == 'all' ||
@@ -38,8 +44,20 @@ jobs:
           contains(env.RUN, ' tests/test_setup.py ') ||
           contains(env.RUN, ' tests/test_verify.py ') ||
           contains(env.RUN, ' tests/test_party_trial.py ')
-        run: make test
+        run: |
+          make test || {
+            echo 'Offline tests failed. Mend: Reproduce with make test and correct the reported build error or regression.' >&2
+            exit 1
+          }
       - name: Build the packager from verified sources
-        run: make setup
+        run: |
+          make setup || {
+            echo 'Packager setup failed. Mend: Check the host tools and pinned inputs in docs/build.md before rerunning make setup.' >&2
+            exit 1
+          }
       - name: Package and check the observer
-        run: make package LLVM=18
+        run: |
+          make package LLVM=18 || {
+            echo 'Observer packaging failed. Mend: Check Clang and LLD 18 and the reported target or hook mismatch, then rerun make package LLVM=18.' >&2
+            exit 1
+          }

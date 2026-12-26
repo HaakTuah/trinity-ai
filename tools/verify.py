@@ -1,4 +1,6 @@
 """Check only this build's output. Never open a user-supplied mod."""
+# Last line: yes
+# Done: Reject unexpected game references, targets, imports, hooks, replacements and archive contents.
 
 import hashlib
 import json
@@ -21,14 +23,16 @@ def verify_symbols(data, functions):
     header = struct.pack("<8s11I", b"N64RSYMS", 1, 1, 1, 1, 0, 0, 0, 0, 0, 4, 28)
     selector = b"recomphook_get_return_s32"
     if not data.startswith(header + b"*" + selector) or len(data) < 108:
-        raise SystemExit("Unexpected symbol version, import or patch counts.")
+        raise SystemExit("Unexpected mod_syms.bin version, import or patch counts. "
+                         "Mend: Check the pinned packager and remove unintended imports or replacements.")
 
     # SectionHeaderV1 follows the header and 28-byte padded string table.
     _, _, base, _, _, count, relocs = struct.unpack_from("<7I", data, 80)
     reloc_start = 108 + 8 * count
     dep_start = reloc_start + 16 * relocs
     if dep_start + 24 + 4 * 16 != len(data):
-        raise SystemExit("Invalid function or relocation table length.")
+        raise SystemExit("Invalid mod_syms.bin function or relocation table length. "
+                         "Mend: Rebuild RecompModTool with make setup and check its symbol format.")
 
     # DependencyV1 and ImportV1 must point at '*' and the complete selector
     # name. Each import call (R_MIPS_26) must target import slot zero.
@@ -36,7 +40,8 @@ def verify_symbols(data, functions):
     jumps = {(kind, slot) for _, kind, slot, target in
              struct.iter_unpack("<4I", data[reloc_start:dep_start]) if target == 0xFFFFFFFE}
     if names != (0, 1, 1, len(selector), 0) or jumps != {(4, 0)}:
-        raise SystemExit("Unexpected runtime import.")
+        raise SystemExit("Unexpected mod_syms.bin runtime import. "
+                         "Mend: Check that only recomphook_get_return_s32 is imported in src/observer.c.")
 
     # Resolve HookV1 indices through FuncV1, comparing with this ELF. A
     # compiler can reorder callbacks or emit additional helper functions.
@@ -50,40 +55,45 @@ def verify_symbols(data, functions):
     for index, overlay, address, flag in struct.iter_unpack("<4I", data[-64:]):
         name = expected.pop((overlay, address, flag), None)
         if not name or index >= count or index in used:
-            raise SystemExit("Unexpected Chilly Waters hook or callback index.")
+            raise SystemExit("Unexpected Chilly Waters hook or callback index in mod_syms.bin. "
+                             "Mend: Match the four hook declarations in src/observer.c to docs/hook.md.")
         used.add(index)
         offset, size = struct.unpack_from("<2I", data, 108 + 8 * index)
         if functions.get(name) != (base + offset, size):
-            raise SystemExit("Hook points at the wrong callback.")
+            raise SystemExit(f"Hook does not match {name} in mod.elf. "
+                             "Mend: Check its hook declaration and linked section against docs/hook.md.")
 
 
 def verify_archive(path, files):
     with ZipFile(path) as archive:
         if sorted(archive.namelist()) != FILES or any(archive.read(k) != files[k] for k in FILES):
-            raise SystemExit("Unexpected mod contents.")
+            raise SystemExit("Unexpected mod archive contents. "
+                             "Mend: Check the three payloads listed in docs/build.md and remove extra inputs.")
 
 
 def package():
     if not (BUILD / "RecompModTool").is_file():
-        raise SystemExit("Run make setup first.")
+        raise SystemExit("Missing build/RecompModTool. Mend: Run make setup before make package.")
     for name, expected in TABLES.items():
         check(CACHE / name, *expected)
     external = subprocess.check_output(
         ["nm", "--undefined-only", "--format=just-symbols", BUILD / "mod.elf"], text=True)
     if set(external.splitlines()) != {"GwPlayer", "GwSystem", "__osRdbSend"}:
-        raise SystemExit("Unexpected game references.")
+        raise SystemExit("Unexpected game references in mod.elf. "
+                         "Mend: Inspect nm --undefined-only build/mod.elf against the observer ABI.")
     symbols = subprocess.check_output(["nm", "--defined-only", "--format=posix", BUILD / "mod.elf"], text=True)
     rows = (row.split() for row in symbols.splitlines())
     functions = {row[0]: (int(row[2], 16), int(row[3], 16)) for row in rows if len(row) == 4 and row[1] == "T"}
     manifest = tomllib.loads(Path("mod.toml").read_text(encoding="utf-8"))["manifest"]
     if manifest["game_id"] != "mariopartytrinity" or manifest["minimum_recomp_version"] != "0.2.2":
-        raise SystemExit("Expected Trinity 0.2.2 as the minimum target.")
+        raise SystemExit("Wrong target in mod.toml. Mend: Restore mariopartytrinity and minimum version 0.2.2.")
     with TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         subprocess.run([BUILD / "RecompModTool", "mod.toml", work], check=True)
         files = {name: (work / name).read_bytes() for name in FILES}
         if json.loads(files["mod.json"]) != manifest or not files["mod_binary.bin"]:
-            raise SystemExit("Missing mod code or mismatched manifest.")
+            raise SystemExit("Empty mod_binary.bin or mismatched mod.json. "
+                             "Mend: Check mod.ld and the manifest in mod.toml, then rebuild the package.")
         verify_symbols(files["mod_syms.bin"], functions)
         verify_archive(work / NAME, files)
         # Info-ZIP records timestamps and local account IDs. Rewrap the exact

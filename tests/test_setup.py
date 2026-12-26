@@ -14,7 +14,7 @@ class BuildInputs(unittest.TestCase):
         digest = hashlib.sha256(data).hexdigest()
         with TemporaryDirectory(dir="build") as tmp:
             path = Path(tmp) / "asset"
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(SystemExit, r"Invalid build input asset\. Mend: .*cache entry"):
                 check(path, len(data), digest)
             for sample in (b"", b"valid!", b"wrong", b"<img>", b"../..", b"99999"):
                 with self.subTest(sample=sample), self.assertRaises(SystemExit):
