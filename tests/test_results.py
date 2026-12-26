@@ -49,6 +49,8 @@ class TestResults(unittest.TestCase):
         with TemporaryDirectory(dir="build") as tmp, patch.object(live, "CACHE", Path(tmp)), \
                 patch.object(live, "fetch", side_effect=AssertionError("unexpected download")), \
                 patch("sys.argv", ["tools.live"]), redirect_stdout(output):
-            with self.assertRaisesRegex(SystemExit, "Invalid build input"):
+            with self.assertRaisesRegex(SystemExit, "Invalid build input") as rejected:
                 live.main()
+        self.assertRegex(str(rejected.exception),
+                         r"Remove only the bad cache entry.*make setup.*python3 -B -m tools\.live --prepare.*retry")
         self.assertIn(f"Overall: 0 passed, 0 failed, {live.selected()} not run", output.getvalue())

@@ -4,15 +4,21 @@ Use x86-64 Linux with 4 KiB pages, GNU patch (tested with 2.8), and support for
 just-in-time compilation. Run only in a trusted checkout. This test executes
 native code. It takes no path to a mod or game.
 
-From the checkout root, run [`make setup`](build.md), then prepare the
-additional test inputs. Once preparation succeeds you can disconnect.
+From the checkout root, prepare the [build tools](build.md) and test inputs
+while connected.
 
 ```sh
+make setup
 python3 -B -m tools.live --prepare
+```
+
+Once both commands succeed, disconnect and run the checks offline.
+
+```sh
 python3 -B -m tools.live --with-native
 ```
 
-The second command runs `make test` and the packaged checks offline. Omit
+This runs `make test` and the packaged checks together. Omit
 `--with-native` for packaged checks alone. Each run rechecks the input
 lengths and digests. If any file fails verification, [check the cache](build.md)
 and repeat both preparation steps before retrying.

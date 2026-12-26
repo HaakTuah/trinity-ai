@@ -67,6 +67,8 @@
       "files": [
         "tools/setup.py",
         "tools/verify.py",
+        "tools/results.py",
+        "tests/test_results.py",
         "tests/test_setup.py",
         "tests/test_verify.py",
         "tools/live.py",

@@ -67,7 +67,7 @@ jobs:
       # The packaged-hook driver also runs make package and verifies its output.
       - name: Run packaged hooks on synthetic memory
         id: live
-        shell: bash ${{ github.workspace }}/core/scripts/offline.sh {0}
+        shell: bash ./core/scripts/offline.sh {0}
         if: "!cancelled() && (env.RUN == 'all' || contains(env.RUN, ' tests/live.cpp ') || contains(env.RUN, ' tests/turns.inc '))"
         env:
           UNPREPARED: ${{ steps.prepare.outcome != 'success' && '1' || '' }}
@@ -78,7 +78,7 @@ jobs:
           }
       - name: Run native tests alone
         if: "!cancelled() && steps.live.outcome == 'skipped' && env.NATIVE == '1'"
-        shell: bash ${{ github.workspace }}/core/scripts/offline.sh {0}
+        shell: bash ./core/scripts/offline.sh {0}
         run: |
           make test || {
             echo 'Offline tests failed. Mend: Reproduce with make test and correct the reported build error or regression.' >&2
@@ -86,7 +86,7 @@ jobs:
           }
       - name: Package and check the observer
         if: steps.live.outcome == 'skipped'
-        shell: bash ${{ github.workspace }}/core/scripts/offline.sh {0}
+        shell: bash ./core/scripts/offline.sh {0}
         run: |
           make package LLVM=18 || {
             echo 'Observer packaging failed. Mend: Check Clang and LLD 18 and the reported target or hook mismatch, then rerun make package LLVM=18.' >&2
