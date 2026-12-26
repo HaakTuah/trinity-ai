@@ -20,14 +20,15 @@ make package
 The result is `build/trinity_ai.nrm`. The tests use invented events. Setup downloads
 build tools and symbol tables. No ROM, game asset or save belongs in this repository.
 
-CI also [runs the packaged hooks](docs/live.md) on synthetic game memory.
-This check is optional for local builds and needs three more verified downloads.
+CI [checks the packaged hooks](docs/live.md) on synthetic game memory.
+The guide lists the extra verified downloads for this optional local test.
 
 ## One local check
 
-Follow the [hook guide](docs/hook.md#one-local-check) in an existing desktop
-installation. Compare one CPU move with a human taking the same fork. Use the
-human's default arrow to identify the exits. Keep files and logs local.
+Use the [record key](docs/hook.md#read-one-record) and
+[desktop check](docs/hook.md#one-local-check) to compare a CPU move with a
+human taking the same fork. Identify the exits by the human's default pulse.
+Keep game files and saves local. Do not save or share full logs.
 
 The [project plan](docs/purpose.md) explains how to compare a later proposal against
 the original choice before allowing it to affect play. The [trial guide](docs/party-trial.md)

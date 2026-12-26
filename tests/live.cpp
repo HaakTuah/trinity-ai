@@ -1,4 +1,4 @@
-// Execute just our mod in LiveRecomp. No game image or loader is involved.
+// Exercise our packaged callbacks directly and through invented MIPS functions.
 #ifdef NDEBUG
 #error "LiveRecomp test requires assertions"
 #endif
@@ -48,22 +48,54 @@ static void invoke(recomp_func_t *function, uint8_t *rdram, int result = 45) {
 // throughout every hook, including the debug call and the duplicate return.
 #define BYTE(offset) rdram[(offset) ^ 3]
 enum Overlap { NONE, TRIPLE, SIBLINGS };
-static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int board, int tag, int expected,
-                  Overlap overlap = NONE) {
-    calls = logs = 0;
-    size_t player = PLAYERS + 0x38 * seat;
-    BYTE(SYS + 1) = board;
+struct Trial {
+    int seat, pick, arrows, cpu, board, tag, expected;
+    Overlap overlap = NONE;
+};
+
+// Each overlap is followed by a supported turn to check recovery.
+static constexpr Trial turns[] = {
+    {0, 0, 2, 1, 0, 128, 0, TRIPLE}, {0, 0, 2, 1, 0, 128, 1},
+    {0, 0, 2, 1, 0, 128, 0, SIBLINGS}, {0, 1, 2, 1, 0, 128, 1},
+    {1, 0, 2, 1, 0, 128, 1}, {1, 1, 2, 1, 0, 128, 1},
+    {2, 0, 2, 1, 0, 128, 1}, {2, 1, 2, 1, 0, 128, 1},
+    {3, 0, 2, 1, 0, 128, 1}, {3, 1, 2, 1, 0, 128, 1},
+    {0, 0, 2, 0, 0, 128, 0}, {0, 0, 2, 1, 1, 128, 0},
+    {0, 0, 1, 1, 0, 128, 0}, {0, 0, 3, 1, 0, 128, 0},
+    {0, -1, 2, 1, 0, 128, 0}, {0, 2, 2, 1, 0, 128, 0},
+    {0, 0, 2, 1, 0, 129, 0}, {0, 0, 2, 1, 0, 0, 0},
+};
+
+static std::string record(Trial t) {
+    if (!t.expected) return {};
+    char want[128];
+    snprintf(want, sizeof want, "[trinity-ai] Chilly Waters turn=003 P%d CPU arrow=%d from=010/007 next=%03d/%03d\n",
+             t.seat + 1, t.pick + 1, 15 - t.pick, t.pick + 2);
+    return want;
+}
+
+static void prepare(uint8_t *rdram, Trial t) {
+    size_t player = PLAYERS + 0x38 * t.seat;
+    BYTE(SYS + 1) = t.board;
     BYTE(SYS + 2) = 20;
     BYTE(SYS + 3) = 3;
-    BYTE(SYS + 0xF) = seat;
-    BYTE(SYS + 0x4F) = tag;
-    BYTE(player + 4) = cpu;
+    BYTE(SYS + 0xF) = t.seat;
+    BYTE(SYS + 0x4F) = t.tag;
+    BYTE(player + 4) = t.cpu;
     BYTE(player + 0xF) = 10;
     BYTE(player + 0x10) = 7;
     BYTE(player + 0x11) = 60;
     BYTE(player + 0x12) = 41;
-    uint32_t seed = 0x10203040 + seat;
+    uint32_t seed = 0x10203040 + t.seat;
     memcpy(rdram + SEED, &seed, 4);
+}
+
+static void trial(uint8_t *rdram, Trial t) {
+    auto [seat, pick, arrows, cpu, board, tag, expected, overlap] = t;
+    calls = logs = 0;
+    size_t player = PLAYERS + 0x38 * seat;
+    uint32_t seed = 0x10203040 + seat;
+    prepare(rdram, t);
     assert(!mprotect(rdram, GAME, PROT_READ));
     invoke(start, rdram);
     if (overlap != NONE) {
@@ -89,10 +121,7 @@ static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int b
     assert(calls == (overlap == NONE && board == 0 && cpu && arrows == 2 && tag == 0x80));
     assert(logs == expected);
     if (expected) {
-        char want[128];
-        snprintf(want, sizeof want, "[trinity-ai] Chilly Waters turn=003 P%d CPU arrow=%d from=010/007 next=%03d/%03d\n",
-                 seat + 1, pick + 1, 15 - pick, pick + 2);
-        assert(!strcmp(output, want));
+        assert(record(t) == output);
         fputs(output, stdout);
     }
 }
@@ -102,6 +131,27 @@ static std::vector<uint8_t> read_bytes(const char *path) {
     assert(in.good());
     return {std::istreambuf_iterator<char>(in), {}};
 }
+
+static LiveGeneratorOutput compile(Context &context, LiveGeneratorInputs &inputs) {
+    LiveGenerator gen(context.functions.size(), inputs);
+    std::ostringstream dummy;
+    std::vector<std::vector<uint32_t>> refs;
+    for (size_t i = 0; i < context.functions.size(); ++i)
+        assert(recompile_function_live(gen, context, i, dummy, refs, true));
+    auto native = gen.finish();
+    assert(native.good && native.functions.size() == context.functions.size());
+    return native;
+}
+
+constexpr int bases[] = {16 << 20, 18 << 20};
+static int32_t load_mod(uint8_t *rdram, int base, const std::vector<uint8_t> &code) {
+    assert(!mprotect(rdram + base, 4096, PROT_READ | PROT_WRITE));
+    memset(rdram + base, 0, 4096);
+    for (size_t i = 0; i < code.size(); ++i) BYTE(base + i) = code[i];
+    return (int32_t)(0x80000000u + base);
+}
+
+#include "automatic.hpp"
 
 int main(int argc, char **argv) {
     assert(argc == 2);
@@ -127,13 +177,8 @@ int main(int argc, char **argv) {
     LiveGeneratorInputs inputs{};
     inputs.reference_section_addresses = reference_vram.data();
     inputs.local_section_addresses = &addr;
-    LiveGenerator gen(mod.functions.size(), inputs);
-    std::ostringstream dummy;
-    std::vector<std::vector<uint32_t>> refs;
-    for (size_t i = 0; i < mod.functions.size(); ++i)
-        assert(recompile_function_live(gen, mod, i, dummy, refs, true));
-    auto native = gen.finish();
-    assert(native.good && native.num_reference_symbol_jumps() == 1);
+    auto native = compile(mod, inputs);
+    assert(native.num_reference_symbol_jumps() == 1);
     const auto jump = native.get_reference_symbol_jump_details(0);
     const auto &target = reference.functions.at(reference.functions_by_name.at("__osRdbSend"));
     assert(target.section_index == jump.section && target.vram == uint32_t(reference_vram.at(jump.section)) + jump.section_offset);
@@ -164,24 +209,12 @@ int main(int argc, char **argv) {
     assert(!mprotect(rdram, GAME, PROT_READ | PROT_WRITE));
     assert(!mprotect(rdram + STACK - 4096, 4096, PROT_READ | PROT_WRITE));
     assert(code.size() + section.bss_size < 4096);
-    for (int base : {16 << 20, 18 << 20}) {
-        assert(!mprotect(rdram + base, 4096, PROT_READ | PROT_WRITE));
-        addr = (int32_t)(0x80000000u + base);
-        for (size_t i = 0; i < code.size(); ++i) BYTE(base + i) = code[i];
-        trial(rdram, 0, 0, 2, 1, 0, 0x80, 0, TRIPLE);
-        trial(rdram, 0, 0, 2, 1, 0, 0x80, 0, SIBLINGS);
-        for (int s = 0; s < 4; ++s)
-            for (int e = 0; e < 2; ++e) trial(rdram, s, e, 2, 1, 0, 0x80, 1);
-        trial(rdram, 0, 0, 2, 0, 0, 0x80, 0);
-        trial(rdram, 0, 0, 2, 1, 1, 0x80, 0);
-        trial(rdram, 0, 0, 1, 1, 0, 0x80, 0);
-        trial(rdram, 0, 0, 3, 1, 0, 0x80, 0);
-        trial(rdram, 0, -1, 2, 1, 0, 0x80, 0);
-        trial(rdram, 0, 2, 2, 1, 0, 0x80, 0);
-        trial(rdram, 0, 0, 2, 1, 0, 0x81, 0);
-        trial(rdram, 0, 0, 2, 1, 0, 0, 0);
+    for (int base : bases) {
+        addr = load_mod(rdram, base, code);
+        for (auto t : turns) trial(rdram, t);
         assert(!mprotect(rdram + base, 4096, PROT_NONE));
         printf("Base %08x passed 8 CPU choices and 10 negative controls with protected game RAM.\n", unsigned(addr));
     }
+    automatic::run(rdram, mod, native, code, addr);
     munmap(rdram, RAM);
 }

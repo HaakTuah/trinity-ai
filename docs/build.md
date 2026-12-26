@@ -18,9 +18,9 @@ alone need only Make, a C11 compiler and Python with the standard library.
 The [CI workflow](../.github/workflows/observer.yml) uses the
 [Ubuntu 24.04 runner](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)
 and its preinstalled Clang and LLD 18. To use those tools, run `make package LLVM=18`.
-Different compiler versions can yield different hashes. Full and selected
-packaged-hook runs use `LLVM=18 python3 -B -m tools.live`, which builds and
-verifies the package before running it. Other selections still run the package check.
+Different compiler versions can yield different hashes. See the
+[packaged-hook guide](live.md) for the CI command and when it runs.
+Other selections still run the package check.
 
 ## Steps
 

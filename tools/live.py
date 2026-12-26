@@ -6,6 +6,7 @@ import hashlib
 import io
 import re
 import subprocess
+import sys
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,6 +17,12 @@ from tools.setup import BUILD, CACHE, SOURCES, fetch
 from tools.verify import NAME
 
 PATCH = "6070a3b68948a3f97ad633fc0e9c5c08225ba064"
+RUNTIME = "cdf5abbd5026fef5c364c676e4667c45e42b6863"
+RUNTIME_FILES = {
+    "COPYING": (35149, "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"),
+    "librecomp/src/mod_hooks.cpp": (5485, "698faa889634a61341a28e0df4db1a3a96e04f1e62c28771b32f1f6bf61e2830"),
+    "librecomp/src/print.cpp": (2006, "81824e664536a5653a4bca4b825154dc362d86dcac7156b775a5b58d40bdbf7f"),
+}
 EXTRA = {
     "Decompollaborate/rabbitizer": ("e0d8003047938e2ec3697eaf8d61a84d11d17b43", 155079,
         "088635b06542c6b0a237c85dadb53444aa4269b350e637cddaf86dee83d6a9e0"),
@@ -24,7 +31,19 @@ EXTRA = {
 }
 
 
+def runtime(work):
+    for name, expected in RUNTIME_FILES.items():
+        url = f"https://raw.githubusercontent.com/N64Recomp/N64ModernRuntime/{RUNTIME}/{name}"
+        fetch(url, CACHE / ("runtime-" + Path(name).name), *expected)
+    # Exact pinned definitions for one native mod. Exclude platform headers,
+    # unrelated functions, mod sorting and registration of other exports.
+    hooks = (CACHE / "runtime-mod_hooks.cpp").read_bytes().splitlines(True)
+    debug = (CACHE / "runtime-print.cpp").read_bytes().splitlines(True)
+    (work / "runtime.inc").write_bytes(b"".join(hooks[5:68] + hooks[95:98] + debug[31:46]))
+
+
 def sources(work):
+    runtime(work)
     for repo, (pin, size, digest) in (SOURCES | EXTRA).items():
         if repo == "serge1/ELFIO":
             continue
@@ -57,7 +76,7 @@ def compile_test(work):
         compiler = ["gcc", "-std=gnu17"] if path.endswith(".c") else [
             "g++", "-std=c++20", "-include", "cstdlib", "-include", "cstring",
             "-include", "cstdint", "-include", "algorithm"]
-        subprocess.run([*compiler, "-IN64Recomp/include", "-Irabbitizer/include", "-Irabbitizer/cplusplus/include",
+        subprocess.run([*compiler, "-I.", "-IN64Recomp/include", "-Irabbitizer/include", "-Irabbitizer/cplusplus/include",
                         "-Irabbitizer/tables", "-Isljit/sljit_src", "-Ifmt/include", "-Itomlplusplus/include",
                         "-c", path, "-o", obj], cwd=work, check=True)
         return obj
@@ -81,7 +100,12 @@ def main():
                 (work / name).write_bytes(archive.read(name))
         sources(work)
         compile_test(work)
-        subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()], cwd=work, check=True)
+        # A seekable stream allows the test to check the exact runtime output per turn.
+        with (work / "records").open("w+b") as output:
+            subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()],
+                           stdout=output, cwd=work, check=True)
+            output.seek(0)
+            sys.stdout.buffer.write(output.read())
 
 
 if __name__ == "__main__":

@@ -15,7 +15,8 @@ This example uses invented values from the [native test](../tests/observer.c).
 
 - `P2` means player array slot 1, the second regular player in [turn order][order].
   Count from P1 regardless of controller port.
-- Arrow 1 is the default exit. Arrow 2 is the other exit. Neither number fixes a compass direction.
+- `arrow=1` means the first exit in the pair (index 0), the default.
+  `arrow=2` means the other exit (index 1). Neither has a fixed compass direction.
 - `from` and `next` are zero-based chain/space pairs. The latter is the next
   space scheduled by the board. The hook runs before the subsequent walk.
 
@@ -43,22 +44,27 @@ a fixed turn count.
 1. Watch a CPU and a human take the same two-arrow fork in either order.
    Compare normal forward walks with the same incoming space and exits.
    [Reverse walks][reverse] can use different tables.
-2. On the human turn, center the stick before choosing. The exit that pulses
-   by default is **1**. The other is **2**. This turn must produce no record.
-   The [CPU queues a pause][selector], so its default arrow may pulse
-   briefly before it switches. Use the human turn to identify arrow 1.
-3. On the CPU turn, watch which arrow survives as the other shrinks and where
-   the CPU walks. Expect exactly one line matching that exit, turn and
-   turn-order slot. Play should continue normally.
+2. On the human turn, keep the stick centered and wait for the default
+   arrow to pulse before choosing. That exit is **1**. The other is **2**.
+   This turn must produce no record. The [CPU queues a pause][selector],
+   so its default arrow may pulse only briefly before it switches.
+   Use the human turn to identify arrow 1.
+3. On the CPU turn, note the turn number and the CPU's turn-order slot.
+   Watch which arrow survives as the other shrinks and where the CPU walks.
 
-Disable the observer under **Mods** afterward. Exit cleanly before judging
-missing output. Keep game files and saves local and do not save full logs.
-Report only the result in [#6](https://github.com/HaakTuah/trinity-ai/issues/6).
+After any result, return to the launcher and disable the observer under
+**Mods** before the next party. Exit cleanly before judging missing output.
 
-- **Match** requires one correct CPU line, human silence and normal play.
+- **Match** requires exactly one CPU line matching the turn, seat, surviving
+  arrow and movement, human silence and normal play.
 - **Mismatch** includes a wrong or duplicate line, a human record or disrupted play.
-- **Inconclusive** includes missing CPU output or an unclear default arrow,
-  approach, slot or movement. Only a match clears this check.
+- **Inconclusive** applies if no failure is evident but CPU output is missing,
+  approaches or exits differ, or the default pulse, turn, seat, surviving
+  arrow or movement is unclear.
+
+Only a match clears [#6](https://github.com/HaakTuah/trinity-ai/issues/6).
+Report only the result. Keep game files and saves local. Do not save or
+share full logs.
 
 ## Evidence for the four hooks
 
@@ -79,13 +85,16 @@ these overlay and address pairs. Other overlays including `name_81` and
    saves are excluded. [MP3 resolves player −1][cpu] to the current seat and
    tests bit 0 of its status. Only seats 0–3 qualify. [Bowser][bowser] can
    temporarily use slot 4 and [a different decision rule][tree].
-2. **Identify the choice.** In the [board handler][branch], each row has a
-   pair of links. [Window construction][build] calls [the append routine][add]
-   once per nonnegative space ID. Require exactly two completed appends. The
-   [CPU path][branch] runs the game's tree and queues arrow changes and confirmation.
-   [The highlight][highlight] starts at zero and the [selector][selector]
-   waits for the window process before returning its final signed 32-bit index.
-   The observer reads that result with the [runtime export][result].
+2. **Identify the choice.** The [board handler][branch] uses the incoming space
+   to choose a row of exits. [Window construction][build] calls the
+   [append routine][add] with flags zero for each nonnegative space ID, leaving
+   the initial selection at index 0. Require exactly two completed appends.
+   [Human input][human] leaves that index alone while the stick is centered.
+   [CPU setup][selector] queues a no-op before the board queues any advances
+   and confirmation. The [window loop][highlight] processes each command
+   before pulsing the selected arrow. A viewer can miss the initial pulse.
+   The [selector][selector] waits for the window process to finish and returns
+   its final signed 32-bit index. The observer reads it via the [runtime export][result].
 3. **Verify the effect.** The board uses the first link for zero and the second
    for a nonzero answer. [The setter][setter] updates `nlink` and `nidx` for
    nonnegative arguments. At the outer void return the observer reads both
@@ -136,7 +145,8 @@ No timing, online compatibility or deterministic replay claim follows.
 [setter]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/1006F0.c#L393-L402
 [add]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EA790.c#L27-L91
 [build]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L229-L247
-[highlight]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L32-L130
+[highlight]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L30-L137
+[human]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L149-L180
 [selector]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L187-L217
 [result]: https://github.com/N64Recomp/N64ModernRuntime/blob/cdf5abbd5026fef5c364c676e4667c45e42b6863/librecomp/src/mod_hooks.cpp#L96-L98
 [restore]: https://github.com/N64Recomp/N64ModernRuntime/blob/cdf5abbd5026fef5c364c676e4667c45e42b6863/librecomp/src/mod_hooks.cpp#L28-L56
