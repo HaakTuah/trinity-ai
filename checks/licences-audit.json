@@ -84,6 +84,13 @@
       "used": "Read-only checkout for the observer workflow, without persisting credentials."
     },
     {
+      "name": "actions/setup-node",
+      "kind": "action",
+      "licence": "MIT",
+      "ships": false,
+      "used": "Run the observer workflow's test selector on the exact Node version pinned by the core."
+    },
+    {
       "name": "n64hub/N64Recomp-browser",
       "version": "6070a3b68948a3f97ad633fc0e9c5c08225ba064",
       "kind": "tool",
