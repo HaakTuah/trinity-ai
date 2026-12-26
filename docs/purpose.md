@@ -9,7 +9,7 @@ want both a tougher board opponent and a contest they can tell is fair.
 
 ## What it does
 
-In a Trinity v0.2.2 party, players take turns moving, choosing paths and spending coins.
+In a Trinity party, players take turns moving, choosing paths and spending coins.
 They play minigames between turns. Stars decide the winner, with coins breaking a tie.
 The mod targets the turn-based board game with rules supplied by Trinity. The first
 experiment observes a CPU’s committed exit at a two-way junction on Chilly Waters.

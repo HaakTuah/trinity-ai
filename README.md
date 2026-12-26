@@ -1,6 +1,6 @@
 # trinity-ai
 
-An observation-only mod for **Mario Party Trinity v0.2.2**. It reports which exit
+An observation-only mod for **Mario Party Trinity v0.2.4**. It reports which exit
 a CPU takes at a two-way junction on Chilly Waters. Trinity still makes every choice.
 
 **Unreleased. Live verification is pending.** Synthetic checks can test the observer and its
@@ -8,7 +8,8 @@ package. They cannot establish that the hook fires in a party or that a CPU play
 
 ## Build without game files
 
-See the [build guide](docs/build.md) for prerequisites and pinned inputs.
+The [build guide](docs/build.md#which-revision-to-use) compares the v0.2.2
+minimum with v0.2.3 and v0.2.4. All three releases use the same MP3 symbol tables.
 
 ```sh
 make test
@@ -24,9 +25,9 @@ The guide lists the extra verified downloads for this optional local test.
 
 ## One local check
 
-To see whether a CPU’s reported choice matches its movement in Chilly Waters,
-start with the [record key and desktop check](docs/hook.md#read-one-record).
-It covers setup, CPU and human turns, and how to disable the observer.
+Use the [record key](docs/hook.md#read-one-record) and
+[desktop check](docs/hook.md#one-local-check) to compare a CPU move with a
+human taking the same fork. Identify the exits by the human's default pulse.
 Keep game files and saves local. Do not save or share full logs.
 
 The [project plan](docs/purpose.md) explains how to compare a later proposal against
