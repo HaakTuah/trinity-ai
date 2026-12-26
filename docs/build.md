@@ -45,7 +45,7 @@ Review the contents before changing any pin.
 ## Provenance
 
 The [hook evidence](hook.md#evidence-for-the-four-hooks) links the Trinity
-v0.2.3 guide, MP3 revision, symbol tables and runtime. MP3 also points to the
+v0.2.4 guide, MP3 revision, symbol tables and runtime. MP3 also points to the
 [engine guide](https://github.com/n64hub/mario-party-engine/blob/5db4098d9d7a5f22ce5c5703620d03d6567ca03f/docs/mods.md).
 The runtime's N64Recomp gitlink fixes the packager sources.
 [tools/setup.py](../tools/setup.py) records those exact downloads, including
@@ -61,18 +61,18 @@ path is outside the mod build. Desktop Trinity loads the packaged MIPS code.
 
 ## Which revision to use
 
-Use the **v0.2.3** release for the [desktop check](hook.md#one-local-check).
-The v0.2.4 source revision uses the same build inputs. The table follows
-Trinity's MP3 gitlink, then MP3's engine gitlink.
+Use [Trinity v0.2.4](https://github.com/n64hub/mario-party-trinity-recomp/releases/tag/v0.2.4)
+for the [desktop check](hook.md#one-local-check). The table follows Trinity's
+MP3 gitlink, then MP3's engine gitlink.
 
 | Trinity | MP3 | Mario Party engine |
 | --- | --- | --- |
 | [v0.2.2 minimum](https://github.com/n64hub/mario-party-trinity-recomp/tree/7e47bd0d915acc90b2aaf8aac80fb020ddc97271/lib) | `48c65bec` | `d65d2baf` |
 | [v0.2.3 release](https://github.com/n64hub/mario-party-trinity-recomp/tree/9986d1172a5f33fa466df3746eae1878816fe6ab/lib) | `a81185b6` | `5db4098d` |
-| [v0.2.4 source](https://github.com/n64hub/mario-party-trinity-recomp/tree/230ef25d54059cd14c2aef6ddd14792053bc2c85/lib) | `a81185b6` | `5db4098d` |
+| [v0.2.4 release](https://github.com/n64hub/mario-party-trinity-recomp/tree/230ef25d54059cd14c2aef6ddd14792053bc2c85/lib) | `a81185b6` | `5db4098d` |
 
 All three have the same MP3 function and data tables, game source revision,
-N64ModernRuntime and N64Recomp-browser pins. The [launcher](https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/runtime-patches/launcher.patch#L9-L15)
+N64ModernRuntime and N64Recomp-browser pins. The [launcher](https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/runtime-patches/launcher.patch#L9-L15)
 uses `mariopartytrinity`. These inputs and the unchanged fork interface let
 the manifest keep `minimum_recomp_version = "0.2.2"`.
 

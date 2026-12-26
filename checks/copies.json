@@ -22,6 +22,6 @@
   "twice": {
     "a81185b6300418ba51a88c64770a8241353b7379": "Setup needs the MP3 revision to fetch symbol tables. The build and hook guides use it in immutable links so readers can verify the exact ABI and build recipe.",
     "00e1059e2e14403dc5815887250e6deace7fd975": "The hook and trial guides link different files and line ranges in the same MP3 revision to verify the branch mechanism and the experiment constraints.",
-    "9986d1172a5f33fa466df3746eae1878816fe6ab": "The hook and trial guides independently cite the relevant board logic and CPU settings at the same immutable Trinity release."
+    "230ef25d54059cd14c2aef6ddd14792053bc2c85": "The hook and trial guides independently cite the relevant board logic and CPU settings at the same immutable Trinity release."
   }
 }

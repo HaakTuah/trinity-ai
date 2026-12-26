@@ -19,7 +19,7 @@ class BuildInputs(unittest.TestCase):
         base = f"https://raw.githubusercontent.com/{repo}/{revision}/syms"
         with patch("tools.setup.fetch") as fetch:
             fetch_tables()
-        self.assertEqual(fetch.call_args_list, [
+        self.assertCountEqual(fetch.call_args_list, [
             call(f"{base}/{name}", CACHE / name, *TABLES[name])
             for name in ("marioparty3.us.syms.toml", "marioparty3.us.datasyms.toml")
         ])

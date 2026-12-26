@@ -1,6 +1,6 @@
 # Which fork the observer sees
 
-[Trinity v0.2.3][mods] loads a `mariopartytrinity` mod into MP3. The supported
+[Trinity v0.2.4][mods] loads a `mariopartytrinity` mod into MP3. The supported
 event is a two-arrow junction handled by Chilly Waters' `MB1Ev_BranchMain`.
 A forced move, a different handler such as `MB1Ev_Branch4`, or a different
 board can look similar on screen and still produce no record.
@@ -21,18 +21,24 @@ This example uses invented values from the [native test](../tests/observer.c).
 
 ## One local check
 
-Launch [desktop Trinity v0.2.3][launch] from its folder. On Linux, run
+Launch [desktop Trinity v0.2.4][launch] from its folder. On Linux, run
 `./MarioPartyTrinityRecompiled` in a terminal. On Windows, the [release
 build][subsystem] can hide standard output. Try this in Command Prompt
-to display just observer lines.
+to display the startup message and observer lines.
 
 ```bat
-MarioPartyTrinityRecompiled.exe | findstr /L /C:"[trinity-ai]"
+MarioPartyTrinityRecompiled.exe | findstr /L /C:"SDL Video Driver:" /C:"[trinity-ai]"
 ```
+
+The [SDL startup line][startup] only confirms that standard output reached
+the filter. Count only lines starting with `[trinity-ai]` as observer records.
+The pipe may buffer output until [clean exit][flush]. Windows routing remains
+unverified.
 
 Before starting a party, open
 **Mods > Install Mods**, select `build/trinity_ai.nrm` and enable **Trinity AI Observer**.
-Leave other mods disabled. Start one fresh offline Chilly Waters party.
+Leave other mods disabled. Start one fresh offline Chilly Waters party with
+a fixed turn count.
 
 1. Watch a CPU and a human take the same two-arrow fork in either order.
    Compare normal forward walks with the same incoming space and exits.
@@ -45,9 +51,9 @@ Leave other mods disabled. Start one fresh offline Chilly Waters party.
    the CPU walks. Expect exactly one line matching that exit, turn and
    turn-order slot. Play should continue normally.
 
-Disable the observer under **Mods** afterward. Exit cleanly to flush buffered
-output. Console routing remains unverified. Keep game files and saves local
-and do not save full logs. Report only the result in [#6](https://github.com/HaakTuah/trinity-ai/issues/6).
+Disable the observer under **Mods** afterward. Exit cleanly before judging
+missing output. Keep game files and saves local and do not save full logs.
+Report only the result in [#6](https://github.com/HaakTuah/trinity-ai/issues/6).
 
 - **Match** requires one correct CPU line, human silence and normal play.
 - **Mismatch** includes a wrong or duplicate line, a human record or disrupted play.
@@ -109,17 +115,19 @@ only its own state and sends one fixed ASCII line via [the runtime's stdout
 implementation][print]. [The loader restores registers][restore] after each hook.
 No timing, online compatibility or deterministic replay claim follows.
 
-[launch]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/README.md#L25-L29
+[launch]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/README.md#L25-L29
 [subsystem]: https://github.com/n64hub/mario-party-3-recomp/blob/a81185b6300418ba51a88c64770a8241353b7379/CMakeLists.txt#L409-L418
-[mods]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/docs/mods.md
+[startup]: https://github.com/n64hub/mario-party-3-recomp/blob/a81185b6300418ba51a88c64770a8241353b7379/src/main/main.cpp#L81-L100
+[flush]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/runtime-patches/launcher.patch#L92-L101
+[mods]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/docs/mods.md
 [mp3]: https://github.com/n64hub/mario-party-3-recomp/tree/a81185b6300418ba51a88c64770a8241353b7379/lib
 [symbols]: https://github.com/n64hub/mario-party-3-recomp/blob/a81185b6300418ba51a88c64770a8241353b7379/syms/marioparty3.us.syms.toml
 [data]: https://github.com/n64hub/mario-party-3-recomp/blob/a81185b6300418ba51a88c64770a8241353b7379/syms/marioparty3.us.datasyms.toml
-[tag]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/mp3-patches/boards.c#L217-L233
-[guest]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/mp3-patches/boards.c#L2089-L2102
-[save]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/mp3-patches/boards.c#L14528-L14532
-[bowser]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/mp3-patches/bowser_bomb.c#L250-L251
-[tree]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/mp3-patches/bowser_bomb.c#L905-L923
+[tag]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/boards.c#L217-L233
+[guest]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/boards.c#L2089-L2102
+[save]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/boards.c#L14584-L14588
+[bowser]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/bowser_bomb.c#L250-L251
+[tree]: https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/bowser_bomb.c#L905-L923
 [layout]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/include/game/gamework_data.h#L38-L137
 [order]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/10C230.c#L793-L812
 [reverse]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_48_ChillyWaters/31B9F0.c#L1272-L1297

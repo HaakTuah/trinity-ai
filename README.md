@@ -1,6 +1,6 @@
 # trinity-ai
 
-An observation-only mod for **Mario Party Trinity v0.2.3**. It reports which exit
+An observation-only mod for **Mario Party Trinity v0.2.4**. It reports which exit
 a CPU takes at a two-way junction on Chilly Waters. Trinity still makes every choice.
 
 **Unreleased. Live verification is pending.** Synthetic checks can test the observer and its
@@ -9,8 +9,7 @@ package. They cannot establish that the hook fires in a party or that a CPU play
 ## Build without game files
 
 The [build guide](docs/build.md#which-revision-to-use) compares the v0.2.2
-minimum with v0.2.3 and the v0.2.4 source revision. All three use the same
-MP3 symbol tables.
+minimum with v0.2.3 and v0.2.4. All three releases use the same MP3 symbol tables.
 
 ```sh
 make test
