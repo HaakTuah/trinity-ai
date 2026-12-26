@@ -6,10 +6,6 @@ import time
 from typing import TextIO
 
 LIMIT = 32
-USAGE = """Use one of:
-  python3 tools/party_trial.py plan SEED_ID [SEED_ID ...]
-  python3 tools/party_trial.py pilot ENGINE_COMMIT SETTINGS_ID ATTEMPTS
-See docs/party-trial.md for the local setup sheet and admission checks."""
 
 
 def valid_id(value: str) -> bool:
@@ -59,18 +55,38 @@ def pilot(keys: TextIO, commit: str, settings: str, attempts: int) -> int:
     return 0
 
 
-def main(args: list[str], keys: TextIO) -> int:
-    if args[:1] == ["plan"] and 1 <= len(args) - 1 <= LIMIT:
-        seeds = args[1:]
-        if all(map(valid_id, seeds)) and len(set(seeds)) == len(seeds):
-            plan(seeds)
-            return 0
-    if args[:1] == ["pilot"] and len(args) == 4:
-        _, commit, settings, count = args
+def _run_plan(seeds: list[str], _keys: TextIO) -> int:
+    if not 1 <= len(seeds) <= LIMIT or not all(map(valid_id, seeds)) or len(set(seeds)) != len(seeds):
+        raise SystemExit(USAGE)
+    plan(seeds)
+    return 0
+
+
+def _run_pilot(args: list[str], keys: TextIO) -> int:
+    if len(args) == 3:
+        commit, settings, count = args
         if (re.fullmatch(r"[0-9a-f]{40}", commit) and valid_id(settings)
                 and valid_id(count) and 1 <= int(count) <= LIMIT):
             return pilot(keys, commit, settings, int(count))
     raise SystemExit(USAGE)
+
+
+COMMANDS = {
+    "plan": ("SEED_ID [SEED_ID ...]", _run_plan),
+    "pilot": ("ENGINE_COMMIT SETTINGS_ID ATTEMPTS", _run_pilot),
+}
+USAGE = "\n".join([
+    "Use one of:",
+    *(f"  python3 tools/party_trial.py {name} {usage}" for name, (usage, _) in COMMANDS.items()),
+    "See docs/party-trial.md for the local setup sheet and admission checks.",
+])
+
+
+def main(args: list[str], keys: TextIO) -> int:
+    if not args or args[0] not in COMMANDS:
+        raise SystemExit(USAGE)
+    _, run = COMMANDS[args[0]]
+    return run(args[1:], keys)
 
 
 if __name__ == "__main__":
