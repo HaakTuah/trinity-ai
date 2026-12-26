@@ -1,4 +1,3 @@
-# The core's file: core/scripts/converge.mjs writes it from the starter kit at each sync. To keep a change of the project's own, take this line out and name the file in core-manifest.md's "Differences".
 # CodeQL on every PR into main, every push to it, and weekly ("Updates" in the core's tasks/updates.md): the core's,
 # with this project's languages. Findings on a PR show on it as notes.
 name: CodeQL
@@ -22,4 +21,4 @@ jobs:
       security-events: write
     uses: HaakTuah/agent-core/.github/workflows/codeql.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
     with:
-      languages: '["actions"]' # FILL IN: add each language of the project's own that CodeQL analyzes without a build
+      languages: '["actions", "c-cpp", "python"]'

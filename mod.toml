@@ -1,0 +1,16 @@
+[manifest]
+id = "trinity_ai"
+version = "0.1.0"
+display_name = "Trinity AI Observer"
+short_description = "Observe board choices in Chilly Waters."
+description = "Logs branch decisions for analysis without changing player inputs or game state."
+authors = ["Trinity AI contributors"]
+game_id = "mariopartytrinity"
+minimum_recomp_version = "0.2.2"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "trinity_ai"
+func_reference_syms_file = "build/cache/marioparty3.us.syms.toml"
+data_reference_syms_files = ["build/cache/marioparty3.us.datasyms.toml"]
+additional_files = []

@@ -1,0 +1,24 @@
+# The core's file: core/scripts/converge.mjs writes it from the starter kit at each sync. To keep a change of the project's own, take this line out and name the file in core-manifest.md's "Differences".
+# A button for the owner: Actions, "Delete merged branches", Run workflow. The core's (what it deletes, and what it
+# never touches, are in its own comments).
+name: Delete merged branches
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only list what would be deleted"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  delete:
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: HaakTuah/agent-core/.github/workflows/delete-merged-branches.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
+    with:
+      dry_run: ${{ inputs.dry_run }}

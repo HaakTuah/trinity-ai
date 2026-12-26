@@ -1,0 +1,33 @@
+{
+  "holders": {
+    "SECURITY.md: The protected files": "none",
+    "SECURITY.md: the trusted builder": "none",
+    "SECURITY.md: the rule files": "none",
+    "SECURITY.md: the checks on the work": "none",
+    "SECURITY.md: Untrusted input, and its checks": [
+      "check: tests/observer.c, in part",
+      "check: tests/test_setup.py, in part",
+      "check: tests/test_party_trial.py, in part"
+    ],
+    "SECURITY.md: What ships, and its policy": [
+      "check: tools/verify.py, in part",
+      "check: tests/test_verify.py, in part"
+    ],
+    "SECURITY.md: Licences": "check: core/scripts/licences.mjs, in part",
+    "docs/threat-model.md: Who, besides": "describes",
+    "docs/threat-model.md: What is protected, besides": "describes",
+    "docs/threat-model.md: The ways in, besides": "describes"
+  },
+  "about": {
+    "SECURITY.md: The protected files": "this project",
+    "SECURITY.md: the trusted builder": "this project",
+    "SECURITY.md: the rule files": "this project",
+    "SECURITY.md: the checks on the work": "this project",
+    "SECURITY.md: Untrusted input, and its checks": "this project",
+    "SECURITY.md: What ships, and its policy": "this project",
+    "SECURITY.md: Licences": "this project",
+    "docs/threat-model.md: Who, besides": "this project",
+    "docs/threat-model.md: What is protected, besides": "this project",
+    "docs/threat-model.md: The ways in, besides": "this project"
+  }
+}

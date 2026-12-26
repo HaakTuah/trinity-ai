@@ -1,4 +1,127 @@
 {
-  "about": "This project's licence audit (floor rule 10): what no lockfile holds, each entry held to its list by core/scripts/licences.mjs with checks/licences.json. Its calls to the core's workflows are in the core's own audit; an action, a script loaded from elsewhere, a font, an image or a tool a script installs gets an entry here when the project first uses it.",
-  "entries": []
+  "about": "Build and test inputs. See tools/setup.py and tools/live.py for exact sizes and SHA-256 digests.",
+  "entries": [
+    {
+      "name": "N64Recomp/N64Recomp",
+      "version": "81213c1831fab2521a6a5459c67b63437d67e253",
+      "kind": "tool",
+      "licence": "MIT",
+      "files": [
+        "tools/setup.py",
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "Build RecompModTool to produce the mod payload and metadata."
+    },
+    {
+      "name": "serge1/ELFIO",
+      "version": "ad8b641f9682b6091ba8b9f7c8152255c1a2c803",
+      "kind": "tool",
+      "licence": "MIT",
+      "files": [
+        "tools/setup.py"
+      ],
+      "ships": false,
+      "used": "ELF reader for RecompModTool."
+    },
+    {
+      "name": "fmtlib/fmt",
+      "version": "407c905e45ad75fc29bf0f9bb7c5c2fd3475976f",
+      "kind": "tool",
+      "licence": "MIT",
+      "files": [
+        "tools/setup.py",
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "Formatting library for RecompModTool."
+    },
+    {
+      "name": "marzer/tomlplusplus",
+      "version": "1f7884e59165e517462f922e7b6de131bd9844f3",
+      "kind": "tool",
+      "licence": "MIT",
+      "files": [
+        "tools/setup.py",
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "Configuration parser for RecompModTool."
+    },
+    {
+      "name": "n64hub/mario-party-3-recomp",
+      "version": "48c65bec0db46eff507587474e1918a7e0d1d8c6",
+      "kind": "tool",
+      "licence": "GPL-3.0-only",
+      "files": [
+        "tools/setup.py",
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "The function and data symbol tables resolve references at build time. Neither table is bundled in the mod."
+    },
+    {
+      "name": "Python standard library",
+      "kind": "tool",
+      "licence": "PSF-2.0",
+      "files": [
+        "tools/setup.py",
+        "tools/verify.py",
+        "tests/test_setup.py",
+        "tests/test_verify.py",
+        "tools/live.py",
+        "tools/party_trial.py",
+        "tests/test_party_trial.py"
+      ],
+      "ships": false,
+      "used": "The host Python runs the checks, verifies inputs, invokes the build tools and handles the optional offline planner and manual stopwatch. No external Python modules."
+    },
+    {
+      "name": "actions/checkout",
+      "kind": "action",
+      "licence": "MIT",
+      "ships": false,
+      "used": "Read-only checkout for the observer workflow, without persisting credentials."
+    },
+    {
+      "name": "actions/setup-node",
+      "kind": "action",
+      "licence": "MIT",
+      "ships": false,
+      "used": "Run the observer workflow's test selector on the exact Node version pinned by the core."
+    },
+    {
+      "name": "n64hub/N64Recomp-browser",
+      "version": "6070a3b68948a3f97ad633fc0e9c5c08225ba064",
+      "kind": "tool",
+      "licence": "GPL-3.0-only",
+      "files": [
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "The N64Recomp patch is applied in the LiveRecomp test's temporary directory only."
+    },
+    {
+      "name": "Decompollaborate/rabbitizer",
+      "version": "e0d8003047938e2ec3697eaf8d61a84d11d17b43",
+      "kind": "tool",
+      "licence": "MIT",
+      "files": [
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "Decode MIPS instructions for the packaged-hook test."
+    },
+    {
+      "name": "zherczeg/sljit",
+      "version": "f6326087b3404efb07c6d3deed97b3c3b8098c0c",
+      "kind": "tool",
+      "licence": "BSD-2-Clause",
+      "files": [
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "Emit host instructions for the packaged-hook test."
+    }
+  ]
 }

@@ -46,4 +46,4 @@ The core's default (`core/tasks/roles.md`, "Tools are preferences"), save each r
 None set: no session slows work to save usage (`core/roles/orchestrator.md`, "The pace is the owner's").
 
 ## Differences
-None.
+- ".github/workflows/codeql.yml" adds C and Python to the starter's Actions scan, retaining the same pinned workflow and protections.

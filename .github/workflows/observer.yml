@@ -1,0 +1,76 @@
+# Last line: yes
+# Done: Fail on unsuccessful selection, regression tests, tool build, packaging or packaged-hook checks.
+name: Observer
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: observer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: core/.node-version
+          package-manager-cache: false
+      - name: Select regression tests
+        env:
+          SELECT_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          SELECT_PASSED: ${{ github.event_name == 'push' && github.run_attempt == '1' && 'build' || '' }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          node core/scripts/select.mjs --env RUN ${SELECT_PASSED:+--passed "$SELECT_PASSED"} || {
+            echo 'Observer selection failed. Mend: Check the base checkout and checks/shape.json, then rerun selection.' >&2
+            exit 1
+          }
+      - name: Run offline tests
+        if: >-
+          env.RUN == 'all' ||
+          contains(env.RUN, ' tests/observer.c ') ||
+          contains(env.RUN, ' tests/test_setup.py ') ||
+          contains(env.RUN, ' tests/test_verify.py ') ||
+          contains(env.RUN, ' tests/test_party_trial.py ')
+        run: |
+          make test || {
+            echo 'Offline tests failed. Mend: Reproduce with make test and correct the reported build error or regression.' >&2
+            exit 1
+          }
+      - name: Build the packager from verified sources
+        run: |
+          make setup || {
+            echo 'Packager setup failed. Mend: Check the host tools and pinned inputs in docs/build.md before rerunning make setup.' >&2
+            exit 1
+          }
+      # The packaged-hook driver also runs make package and verifies its output.
+      - name: Run packaged hooks on synthetic memory
+        if: env.RUN == 'all' || contains(env.RUN, ' tests/live.cpp ')
+        run: |
+          LLVM=18 python3 -B -m tools.live || {
+            echo 'Packaged hooks failed. Mend: Check the build and JIT prerequisites in docs/live.md and reproduce with LLVM=18 python3 -B -m tools.live.' >&2
+            exit 1
+          }
+      - name: Package and check the observer
+        if: env.RUN != 'all' && !contains(env.RUN, ' tests/live.cpp ')
+        run: |
+          make package LLVM=18 || {
+            echo 'Observer packaging failed. Mend: Check Clang and LLD 18 and the reported target or hook mismatch, then rerun make package LLVM=18.' >&2
+            exit 1
+          }
