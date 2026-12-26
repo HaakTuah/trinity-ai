@@ -20,8 +20,8 @@
   ],
   "proseFromSecurity": true,
   "twice": {
-    "48c65bec0db46eff507587474e1918a7e0d1d8c6": "Setup needs the MP3 revision to fetch symbol tables. The build and hook guides use it in immutable links so readers can verify the exact ABI and build recipe.",
+    "a81185b6300418ba51a88c64770a8241353b7379": "Setup needs the MP3 revision to fetch symbol tables. The build and hook guides use it in immutable links so readers can verify the exact ABI and build recipe.",
     "00e1059e2e14403dc5815887250e6deace7fd975": "The hook and trial guides link different files and line ranges in the same MP3 revision to verify the branch mechanism and the experiment constraints.",
-    "7e47bd0d915acc90b2aaf8aac80fb020ddc97271": "The hook and trial guides independently cite the relevant board logic and CPU settings at the same immutable Trinity release."
+    "9986d1172a5f33fa466df3746eae1878816fe6ab": "The hook and trial guides independently cite the relevant board logic and CPU settings at the same immutable Trinity release."
   }
 }

@@ -45,13 +45,13 @@ Review the contents before changing any pin.
 ## Provenance
 
 The [hook evidence](hook.md#evidence-for-the-four-hooks) links the Trinity
-v0.2.2 guide, MP3 revision, symbol tables and runtime. MP3 also points to the
-[engine guide](https://github.com/n64hub/mario-party-engine/blob/d65d2baff41c6238f7f48b7d219d63a97e6fca7e/docs/mods.md).
+v0.2.3 guide, MP3 revision, symbol tables and runtime. MP3 also points to the
+[engine guide](https://github.com/n64hub/mario-party-engine/blob/5db4098d9d7a5f22ce5c5703620d03d6567ca03f/docs/mods.md).
 The runtime's N64Recomp gitlink fixes the packager sources.
 [tools/setup.py](../tools/setup.py) records those exact downloads, including
 N64Recomp's ELFIO, fmt and toml++ gitlinks.
 
-MP3's own [recompiler build](https://github.com/n64hub/mario-party-3-recomp/blob/48c65bec0db46eff507587474e1918a7e0d1d8c6/tools/build_n64recomp.sh)
+MP3's own [recompiler build](https://github.com/n64hub/mario-party-3-recomp/blob/a81185b6300418ba51a88c64770a8241353b7379/tools/build_n64recomp.sh)
 applies the N64Recomp-browser patch pinned in [the LiveRecomp test](../tools/live.py)
 for its CLI and RSP tools. We build RecompModTool from the unmodified runtime
 pin. For this observer, a comparison build with that patch yielded identical
@@ -61,17 +61,26 @@ path is outside the mod build. Desktop Trinity loads the packaged MIPS code.
 
 ## Which revision to use
 
-Build against **v0.2.2**. In the source trees checked on 2026-12-26, the release
-and the development branch used different MP3 and engine commits.
+Use the **v0.2.3** release for the [desktop check](hook.md#one-local-check).
+The v0.2.4 source revision uses the same build inputs. The table follows
+Trinity's MP3 gitlink, then MP3's engine gitlink.
 
 | Trinity | MP3 | Mario Party engine |
 | --- | --- | --- |
-| v0.2.2 (`7e47bd0d`) | `48c65bec` | `d65d2baf` |
-| [Development snapshot](https://github.com/n64hub/mario-party-trinity-recomp/tree/6eae4ac86cd2853f978c4626601911b6e80506c3/lib) | [`a81185b6`](https://github.com/n64hub/mario-party-3-recomp/tree/a81185b6300418ba51a88c64770a8241353b7379/lib) | `5db4098d` |
+| [v0.2.2 minimum](https://github.com/n64hub/mario-party-trinity-recomp/tree/7e47bd0d915acc90b2aaf8aac80fb020ddc97271/lib) | `48c65bec` | `d65d2baf` |
+| [v0.2.3 release](https://github.com/n64hub/mario-party-trinity-recomp/tree/9986d1172a5f33fa466df3746eae1878816fe6ab/lib) | `a81185b6` | `5db4098d` |
+| [v0.2.4 source](https://github.com/n64hub/mario-party-trinity-recomp/tree/230ef25d54059cd14c2aef6ddd14792053bc2c85/lib) | `a81185b6` | `5db4098d` |
 
-The MP3 symbol tables, Trinity board and Bowser Bomb patch files, MP3 game source
-revision, N64ModernRuntime and N64Recomp-browser pins matched. Other patches
-differed. These matches do not establish compatibility with a development build.
+All three have the same MP3 function and data tables, game source revision,
+N64ModernRuntime and N64Recomp-browser pins. The [launcher](https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/runtime-patches/launcher.patch#L9-L15)
+uses `mariopartytrinity`. These inputs and the unchanged fork interface let
+the manifest keep `minimum_recomp_version = "0.2.2"`.
+
+Trinity's board patch differs across the three revisions. The v0.2.3 changes
+track guest results at party end. The v0.2.4 [guest shop change](https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/boards.c#L2467-L2522)
+moves [the save marker](https://github.com/n64hub/mario-party-trinity-recomp/blob/230ef25d54059cd14c2aef6ddd14792053bc2c85/mp3-patches/boards.c#L14584-L14588)
+down 56 lines. The marker remains byte 17 with value 0x80 for Chilly Waters. These are
+source checks only. The local check remains open for actual play.
 
 ## What the checks prove
 

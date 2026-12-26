@@ -95,6 +95,6 @@ unverified independence or an uncertain interval leave the result open.
 Limit conclusions to the tested build, setting, board and roster.
 
 [level]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/include/enums.h#L29-L34
-[patch]: https://github.com/n64hub/mario-party-trinity-recomp/blob/7e47bd0d915acc90b2aaf8aac80fb020ddc97271/mp3-patches/bowser_bomb.c#L1127-L1149
+[patch]: https://github.com/n64hub/mario-party-trinity-recomp/blob/9986d1172a5f33fa466df3746eae1878816fe6ab/mp3-patches/bowser_bomb.c#L1127-L1149
 [cap]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/101840.c#L1554
 [frame]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/gameman.c#L143-L150

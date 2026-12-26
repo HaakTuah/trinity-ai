@@ -15,8 +15,9 @@ floor's numbers, what only this project has and what the floor leaves to it; who
 5. **Untrusted input, and its checks:**
    - Game state. `src/observer.c` checks the board and current CPU before following
      the turn through the hooks. It drops missing, duplicate or inconsistent events.
-     limits: Trinity v0.2.2, board 0 with tag 0x80, seats 0–3, turn 1 through the
-     final turn (at most 127), chain and space bytes 0–127,
+     limits: Trinity [MP3 ABI](docs/hook.md#evidence-for-the-four-hooks),
+     board 0 with tag 0x80, seats 0–3, turn 1 through the final turn (at most
+     127), chain and space bytes 0–127,
      exactly 2 arrows and one 32-bit choice of 0 or 1
      per branch call. Overlap suppresses output until all calls return.
      At depth 255 observation stops until reload. No polling or retries.
@@ -35,8 +36,8 @@ floor's numbers, what only this project has and what the floor leaves to it; who
      No timeout on human input. An incomplete pilot reports no rate.
      hostile tests: `tests/test_party_trial.py`.
 7. **What ships, and its policy:**
-   The local build produces one observer package for Trinity v0.2.2. It reads
-   board state and writes a fixed record to the game's debug output. It requests
+   The local build produces one observer package for [desktop Trinity](docs/build.md#which-revision-to-use).
+   It reads board state and writes a fixed record to the game's debug output. It requests
    no extra privileges, filesystem access or network access. The build pins external
    inputs in `tools/setup.py`. The project commit fixes the observer and scripts.
    The native test compiles and executes the newly built hooks. Locally, run it

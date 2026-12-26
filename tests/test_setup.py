@@ -1,14 +1,29 @@
 """Only the pinned bytes may get as far as the parser or compiler."""
 
 import hashlib
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import call, patch
 
-from tools.setup import SOURCES, check
+from tools.setup import CACHE, SOURCES, TABLES, check, fetch_tables
 
 
 class BuildInputs(unittest.TestCase):
+    def test_symbol_sources(self):
+        # Identical symbol bytes can hide setup using a stale MP3 revision.
+        audit = json.loads(Path("checks/licences-audit.json").read_text(encoding="utf-8"))
+        repo = "n64hub/mario-party-3-recomp"
+        revision, = [item["version"] for item in audit["entries"] if item["name"] == repo]
+        base = f"https://raw.githubusercontent.com/{repo}/{revision}/syms"
+        with patch("tools.setup.fetch") as fetch:
+            fetch_tables()
+        self.assertEqual(fetch.call_args_list, [
+            call(f"{base}/{name}", CACHE / name, *TABLES[name])
+            for name in ("marioparty3.us.syms.toml", "marioparty3.us.datasyms.toml")
+        ])
+
     def test_digest_and_size(self):
         data = b"valid"
         digest = hashlib.sha256(data).hexdigest()

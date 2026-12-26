@@ -1,6 +1,6 @@
 # trinity-ai
 
-trinity-ai is a standalone C mod for Mario Party Trinity v0.2.2. It lets players
+trinity-ai is a standalone C mod for Mario Party Trinity v0.2.3. It lets players
 observe one CPU board decision before trying any change to how the CPU plays.
 Keep game files, saves and raw logs out of the repository and cloud checks.
 
