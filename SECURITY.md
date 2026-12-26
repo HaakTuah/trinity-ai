@@ -25,8 +25,8 @@ floor's numbers, what only this project has and what the floor leaves to it; who
      SHA-256 digests before parsing or compiling. The test driver `tools/live.py`
      uses the same checks. Both extract regular files into temporary directories.
      limits: 4 source archives and 2 symbol tables for packaging, plus 2 archives
-     and 1 patch for the native hook test. Each download takes at most 120 seconds
-     and 4150580 bytes. hostile tests: `tests/test_setup.py`.
+     and 1 patch for the JIT, 2 runtime source files and their licence.
+     Each download takes at most 120 seconds and 4150580 bytes. hostile tests: `tests/test_setup.py`.
    - Trial arguments and manual markers. `tools/party_trial.py` validates IDs before
      writing the schedule. Timing requires a terminal. limits: 1–32 distinct
      unsigned 32-bit decimal seed IDs, or 1 engine revision of 40 lowercase hex
@@ -39,7 +39,8 @@ floor's numbers, what only this project has and what the floor leaves to it; who
    board state and writes a fixed record to the game's debug output. It requests
    no extra privileges, filesystem access or network access. The build pins external
    inputs in `tools/setup.py`. The project commit fixes the observer and scripts.
-   The native test compiles and executes the newly built hooks. Locally, run it
+   The native test executes the newly built hooks and selected runtime routines
+   against synthetic guest functions and memory. Locally, run it
    only in a trusted, private checkout. CI runs it on an ephemeral Linux runner
    without persisted credentials. Its extra pins are in `tools/live.py`.
 10. **Licences:** the core's licence check with this project's config (`checks/licences.json`), and its audit of

@@ -19,16 +19,15 @@ make package
 The result is `build/trinity_ai.nrm`. The tests use invented events. Setup downloads
 build tools and symbol tables. No ROM, game asset or save belongs in this repository.
 
-CI also [runs the packaged hooks](docs/live.md) on synthetic game memory.
-This check is optional for local builds and needs three more verified downloads.
+CI [checks the packaged hooks](docs/live.md) on synthetic game memory.
+The guide lists the extra verified downloads for this optional local test.
 
 ## One local check
 
-With the mod enabled in an existing desktop installation, start a fresh Chilly Waters
-party from a terminal. At one CPU fork, compare the reported seat and arrow with the
-actual movement. A human turn should produce no CPU record. Follow the
-[hook guide](docs/hook.md) to interpret the arrow and check the result.
-Do not save or share full logs.
+To see whether a CPU’s reported choice matches its movement in Chilly Waters,
+follow the [desktop check](docs/hook.md#one-local-check). It covers setup,
+what to look for on CPU and human turns, and how to disable the observer.
+Keep game files and saves local. Do not save or share full logs.
 
 The [project plan](docs/purpose.md) explains how to compare a later proposal against
 the original choice before allowing it to affect play. The [trial guide](docs/party-trial.md)

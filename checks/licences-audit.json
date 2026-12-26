@@ -122,6 +122,17 @@
       ],
       "ships": false,
       "used": "Emit host instructions for the packaged-hook test."
+    },
+    {
+      "name": "N64Recomp/N64ModernRuntime",
+      "version": "cdf5abbd5026fef5c364c676e4667c45e42b6863",
+      "kind": "tool",
+      "licence": "GPL-3.0-only",
+      "files": [
+        "tools/live.py"
+      ],
+      "ships": false,
+      "used": "Verify COPYING and compile the register, dispatch, return and debug routines from mod_hooks.cpp and print.cpp only in the temporary native test."
     }
   ]
 }
