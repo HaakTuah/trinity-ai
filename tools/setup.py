@@ -34,7 +34,8 @@ def check(path, size, digest):
     if (path.is_symlink() or not path.is_file() or path.stat().st_size != size
             or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
         raise SystemExit(f"Invalid build input {path.name}. Mend: Verify its source and digest in tools/setup.py "
-                         "or tools/live.py, remove only the bad cache entry and repeat the command.")
+                         "or tools/live.py. Remove only the bad cache entry and run make setup. "
+                         "For packaged tests run python3 -B -m tools.live --prepare before retrying.")
 
 
 def fetch(url, path, size, digest):
