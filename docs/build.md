@@ -18,7 +18,9 @@ alone need only Make, a C11 compiler and Python with the standard library.
 The [CI workflow](../.github/workflows/observer.yml) uses the
 [Ubuntu 24.04 runner](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)
 and its preinstalled Clang and LLD 18. To use those tools, run `make package LLVM=18`.
-Different compiler versions can yield different hashes.
+Different compiler versions can yield different hashes. Full and selected
+packaged-hook runs use `LLVM=18 python3 -B -m tools.live`, which builds and
+verifies the package before running it. Other selections still run the package check.
 
 ## Steps
 
@@ -50,7 +52,7 @@ The runtime's N64Recomp gitlink fixes the packager sources.
 N64Recomp's ELFIO, fmt and toml++ gitlinks.
 
 MP3's own [recompiler build](https://github.com/n64hub/mario-party-3-recomp/blob/48c65bec0db46eff507587474e1918a7e0d1d8c6/tools/build_n64recomp.sh)
-applies the N64Recomp-browser patch pinned in [the optional test](../tools/live.py)
+applies the N64Recomp-browser patch pinned in [the LiveRecomp test](../tools/live.py)
 for its CLI and RSP tools. We build RecompModTool from the unmodified runtime
 pin. For this observer, a comparison build with that patch yielded identical
 bytes for all three package entries. The patch changes offline C generation,
@@ -73,15 +75,17 @@ differed. These matches do not establish compatibility with a development build.
 
 ## What the checks prove
 
-[tools/verify.py](../tools/verify.py) checks the linked game symbols, Trinity
-target, runtime import, four [hook targets](hook.md) and their ELF callbacks,
-zero replacements and the exact three files produced by the packager.
-It rewrites ZIP metadata
+[tools/verify.py](../tools/verify.py) checks the input paths in `mod.toml` before
+invoking the packager. It verifies the linked game symbols, Trinity target,
+section bounds, selector import, debug call destination, four [hook targets](hook.md)
+and their ELF callbacks, zero replacements and the exact three files produced
+by the packager. It rewrites ZIP metadata
 to omit local user IDs and timestamps, checking the payloads again.
 To inspect the result, run `unzip -l build/trinity_ai.nrm`. Expect only
 `mod.json`, `mod_binary.bin` and `mod_syms.bin`. The latter is the observer's
 own relocation and hook metadata. The MP3 symbol tables stay in the cache.
 
 A matching hash on repeated builds verifies reproducibility for that toolchain.
-The [optional LiveRecomp test](live.md) runs the packaged hooks with invented
+The [LiveRecomp test](live.md) independently resolves the debug call against the
+pinned function table and runs the packaged hooks with invented
 state. Only a local play check can establish runtime compatibility and event accuracy.

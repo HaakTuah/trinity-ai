@@ -47,7 +47,9 @@ static void invoke(recomp_func_t *function, uint8_t *rdram, int result = 45) {
 // N64ModernRuntime swaps bytes inside each word. Keep game RAM read-only
 // throughout every hook, including the debug call and the duplicate return.
 #define BYTE(offset) rdram[(offset) ^ 3]
-static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int board, int tag, int expected) {
+enum Overlap { NONE, TRIPLE, SIBLINGS };
+static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int board, int tag, int expected,
+                  Overlap overlap = NONE) {
     calls = logs = 0;
     size_t player = PLAYERS + 0x38 * seat;
     BYTE(SYS + 1) = board;
@@ -64,6 +66,11 @@ static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int b
     memcpy(rdram + SEED, &seed, 4);
     assert(!mprotect(rdram, GAME, PROT_READ));
     invoke(start, rdram);
+    if (overlap != NONE) {
+        invoke(start, rdram);
+        if (overlap == SIBLINGS) invoke(finish, rdram);
+        invoke(start, rdram);
+    }
     for (int i = 0; i < arrows; ++i) invoke(add_arrow, rdram);
     invoke(select_arrow, rdram, pick);
     assert(logs == 0);
@@ -74,10 +81,12 @@ static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int b
     assert(!mprotect(rdram, GAME, PROT_READ));
     invoke(finish, rdram);
     assert(logs == expected);
+    if (overlap == TRIPLE) invoke(finish, rdram);
+    if (overlap != NONE) invoke(finish, rdram);
     invoke(finish, rdram);
     assert(!memcmp(rdram + SEED, &seed, 4));
     assert(!mprotect(rdram, GAME, PROT_READ | PROT_WRITE));
-    assert(calls == (board == 0 && cpu && arrows == 2 && tag == 0x80));
+    assert(calls == (overlap == NONE && board == 0 && cpu && arrows == 2 && tag == 0x80));
     assert(logs == expected);
     if (expected) {
         char want[128];
@@ -159,6 +168,8 @@ int main(int argc, char **argv) {
         assert(!mprotect(rdram + base, 4096, PROT_READ | PROT_WRITE));
         addr = (int32_t)(0x80000000u + base);
         for (size_t i = 0; i < code.size(); ++i) BYTE(base + i) = code[i];
+        trial(rdram, 0, 0, 2, 1, 0, 0x80, 0, TRIPLE);
+        trial(rdram, 0, 0, 2, 1, 0, 0x80, 0, SIBLINGS);
         for (int s = 0; s < 4; ++s)
             for (int e = 0; e < 2; ++e) trial(rdram, s, e, 2, 1, 0, 0x80, 1);
         trial(rdram, 0, 0, 2, 0, 0, 0x80, 0);
@@ -170,7 +181,7 @@ int main(int argc, char **argv) {
         trial(rdram, 0, 0, 2, 1, 0, 0x81, 0);
         trial(rdram, 0, 0, 2, 1, 0, 0, 0);
         assert(!mprotect(rdram + base, 4096, PROT_NONE));
-        printf("Base %08x passed 8 CPU choices and 8 negative controls with protected game RAM.\n", unsigned(addr));
+        printf("Base %08x passed 8 CPU choices and 10 negative controls with protected game RAM.\n", unsigned(addr));
     }
     munmap(rdram, RAM);
 }

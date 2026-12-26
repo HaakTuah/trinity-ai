@@ -25,6 +25,7 @@ typedef struct {
 
 static struct {
     enum { IDLE, OPENED, ONE_ARROW, TWO_ARROWS, SELECTED } phase;
+    unsigned char depth;
     Turn start;
     int arrow;
 } fork_event;
@@ -72,9 +73,13 @@ static void report(int chain, int space) {
 }
 
 // Ignore all three pointer arguments. Nothing from the overlay is retained.
+// Count even unsupported entries. No overlapping call can start a new event
+// until all have returned. At saturation the true depth is no longer known.
+enum { SATURATED = 255 };
 RECOMP_HOOK(MB1Ev_BranchMain)
 void branch_start(void) {
-    if (fork_event.phase != IDLE || !read_turn(&fork_event.start)) {
+    if (fork_event.depth < SATURATED) ++fork_event.depth;
+    if (fork_event.depth != 1 || !read_turn(&fork_event.start)) {
         fork_event.phase = IDLE;
         return;
     }
@@ -108,6 +113,8 @@ void arrow_selected(void) {
 
 RECOMP_HOOK_RETURN(MB1Ev_BranchMain)
 void branch_end(void) {
+    if (!fork_event.depth || fork_event.depth == SATURATED) return;
+    --fork_event.depth;
     int complete = fork_event.phase == SELECTED;
     fork_event.phase = IDLE;
     if (!complete || !same_turn()) return;

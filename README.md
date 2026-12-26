@@ -19,8 +19,8 @@ make package
 The result is `build/trinity_ai.nrm`. The tests use invented events. Setup downloads
 build tools and symbol tables. No ROM, game asset or save belongs in this repository.
 
-For a deeper offline check, [run the packaged hooks](docs/live.md) on synthetic
-game memory. This optional native test needs three more verified downloads.
+CI also [runs the packaged hooks](docs/live.md) on synthetic game memory.
+This check is optional for local builds and needs three more verified downloads.
 
 ## One local check
 

@@ -1,5 +1,5 @@
 {
-  "about": "Build and optional test inputs. See tools/setup.py and tools/live.py for exact sizes and SHA-256 digests.",
+  "about": "Build and test inputs. See tools/setup.py and tools/live.py for exact sizes and SHA-256 digests.",
   "entries": [
     {
       "name": "N64Recomp/N64Recomp",
@@ -92,7 +92,7 @@
         "tools/live.py"
       ],
       "ships": false,
-      "used": "The N64Recomp patch is applied in the optional LiveRecomp test's temporary directory only."
+      "used": "The N64Recomp patch is applied in the LiveRecomp test's temporary directory only."
     },
     {
       "name": "Decompollaborate/rabbitizer",
@@ -103,7 +103,7 @@
         "tools/live.py"
       ],
       "ships": false,
-      "used": "Decode MIPS instructions for the optional packaged-hook test."
+      "used": "Decode MIPS instructions for the packaged-hook test."
     },
     {
       "name": "zherczeg/sljit",
@@ -114,7 +114,7 @@
         "tools/live.py"
       ],
       "ships": false,
-      "used": "Emit host instructions for the optional packaged-hook test."
+      "used": "Emit host instructions for the packaged-hook test."
     }
   ]
 }

@@ -15,9 +15,38 @@ from tools.setup import BUILD, CACHE, TABLES, check
 
 FILES = ["mod.json", "mod_binary.bin", "mod_syms.bin"]
 NAME = "trinity_ai.nrm"
+ELF = BUILD / "mod.elf"
 
 
-def verify_symbols(data, functions):
+def verify_inputs(inputs):
+    # Resolve exactly the two tables whose bytes the setup checks below cover.
+    expected = {
+        "elf_path": ELF.as_posix(),
+        "mod_filename": Path(NAME).stem,
+        "func_reference_syms_file": (CACHE / "marioparty3.us.syms.toml").as_posix(),
+        "data_reference_syms_files": [(CACHE / "marioparty3.us.datasyms.toml").as_posix()],
+        "additional_files": [],
+    }
+    if inputs != expected:
+        raise SystemExit("Unexpected inputs in mod.toml. Mend: Restore the checked ELF, both pinned "
+                         "MP3 tables, the trinity_ai filename and no additional files.")
+
+
+def verify_relocations(data, length):
+    # R_MIPS_26 external jumps: selector import zero and __osRdbSend in
+    # MP3's .main section. LiveRecomp independently resolves the table entry.
+    external = []
+    for offset, kind, target, section in struct.iter_unpack("<4I", data):
+        if offset % 4 or offset + 4 > length:
+            raise SystemExit("Relocation outside mod_binary.bin. Mend: Check mod.ld and the linked code.")
+        if section != 0x80000000:  # local section zero
+            external.append((kind, section, target))
+    if sorted(external) != [(4, 0x1060, 0x8007B6D0 - 0x80000460), (4, 0xFFFFFFFE, 0)]:
+        raise SystemExit("Unexpected external references in mod_syms.bin. "
+                         "Mend: Check the selector import and debug call against docs/hook.md.")
+
+
+def verify_symbols(data, functions, length):
     # Pinned N64Recomp src/mod_symbols.cpp. One section, one dependency,
     # one import and four hooks. No replacements, exports or events.
     header = struct.pack("<8s11I", b"N64RSYMS", 1, 1, 1, 1, 0, 0, 0, 0, 0, 4, 28)
@@ -27,7 +56,10 @@ def verify_symbols(data, functions):
                          "Mend: Check the pinned packager and remove unintended imports or replacements.")
 
     # SectionHeaderV1 follows the header and 28-byte padded string table.
-    _, _, base, _, _, count, relocs = struct.unpack_from("<7I", data, 80)
+    flags, position, base, size, _, count, relocs = struct.unpack_from("<7I", data, 80)
+    if flags or position or size != length:
+        raise SystemExit("Invalid mod_syms.bin section. Mend: Check that mod.ld produces one relocatable "
+                         "section covering the entire binary at file offset zero.")
     reloc_start = 108 + 8 * count
     dep_start = reloc_start + 16 * relocs
     if dep_start + 24 + 4 * 16 != len(data):
@@ -37,9 +69,8 @@ def verify_symbols(data, functions):
     # DependencyV1 and ImportV1 must point at '*' and the complete selector
     # name. Each import call (R_MIPS_26) must target import slot zero.
     names = struct.unpack_from("<4x5I", data, dep_start)
-    jumps = {(kind, slot) for _, kind, slot, target in
-             struct.iter_unpack("<4I", data[reloc_start:dep_start]) if target == 0xFFFFFFFE}
-    if names != (0, 1, 1, len(selector), 0) or jumps != {(4, 0)}:
+    verify_relocations(data[reloc_start:dep_start], length)
+    if names != (0, 1, 1, len(selector), 0):
         raise SystemExit("Unexpected mod_syms.bin runtime import. "
                          "Mend: Check that only recomphook_get_return_s32 is imported in src/observer.c.")
 
@@ -59,7 +90,7 @@ def verify_symbols(data, functions):
                              "Mend: Match the four hook declarations in src/observer.c to docs/hook.md.")
         used.add(index)
         offset, size = struct.unpack_from("<2I", data, 108 + 8 * index)
-        if functions.get(name) != (base + offset, size):
+        if not size or offset + size > length or functions.get(name) != (base + offset, size):
             raise SystemExit(f"Hook does not match {name} in mod.elf. "
                              "Mend: Check its hook declaration and linked section against docs/hook.md.")
 
@@ -72,19 +103,21 @@ def verify_archive(path, files):
 
 
 def package():
+    config = tomllib.loads(Path("mod.toml").read_text(encoding="utf-8"))
+    verify_inputs(config.get("inputs"))
     if not (BUILD / "RecompModTool").is_file():
         raise SystemExit("Missing build/RecompModTool. Mend: Run make setup before make package.")
     for name, expected in TABLES.items():
         check(CACHE / name, *expected)
     external = subprocess.check_output(
-        ["nm", "--undefined-only", "--format=just-symbols", BUILD / "mod.elf"], text=True)
+        ["nm", "--undefined-only", "--format=just-symbols", ELF], text=True)
     if set(external.splitlines()) != {"GwPlayer", "GwSystem", "__osRdbSend"}:
         raise SystemExit("Unexpected game references in mod.elf. "
                          "Mend: Inspect nm --undefined-only build/mod.elf against the observer ABI.")
-    symbols = subprocess.check_output(["nm", "--defined-only", "--format=posix", BUILD / "mod.elf"], text=True)
+    symbols = subprocess.check_output(["nm", "--defined-only", "--format=posix", ELF], text=True)
     rows = (row.split() for row in symbols.splitlines())
     functions = {row[0]: (int(row[2], 16), int(row[3], 16)) for row in rows if len(row) == 4 and row[1] == "T"}
-    manifest = tomllib.loads(Path("mod.toml").read_text(encoding="utf-8"))["manifest"]
+    manifest = config["manifest"]
     if manifest["game_id"] != "mariopartytrinity" or manifest["minimum_recomp_version"] != "0.2.2":
         raise SystemExit("Wrong target in mod.toml. Mend: Restore mariopartytrinity and minimum version 0.2.2.")
     with TemporaryDirectory(dir=BUILD) as tmp:
@@ -94,7 +127,7 @@ def package():
         if json.loads(files["mod.json"]) != manifest or not files["mod_binary.bin"]:
             raise SystemExit("Empty mod_binary.bin or mismatched mod.json. "
                              "Mend: Check mod.ld and the manifest in mod.toml, then rebuild the package.")
-        verify_symbols(files["mod_syms.bin"], functions)
+        verify_symbols(files["mod_syms.bin"], functions, len(files["mod_binary.bin"]))
         verify_archive(work / NAME, files)
         # Info-ZIP records timestamps and local account IDs. Rewrap the exact
         # payloads with deterministic ZIP headers and verify again before moving.

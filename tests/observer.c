@@ -238,6 +238,74 @@ static void reject_context_change(void) {
     }
 }
 
+static void expect_recovery(void) {
+    CHECK(!reads && !writes);
+    cycle();
+    check_report("[trinity-ai] Chilly Waters turn=003 P2 CPU arrow=2 from=001/002 next=008/009\n");
+}
+
+static void reject_overlap(void) {
+    setup();
+    branch_start();
+    branch_start();
+    cycle(); // third entry while both earlier calls are open
+    branch_end();
+    branch_end();
+    expect_recovery();
+
+    setup();
+    branch_start();
+    branch_start();
+    branch_end();
+    cycle(); // sibling inside the same open outer call
+    branch_end();
+    expect_recovery();
+
+    setup();
+    players[1][4] = 0;
+    branch_start(); // an unsupported outer call still needs a return
+    players[1][4] = 1;
+    cycle();
+    branch_end();
+    expect_recovery();
+
+    setup();
+    open_fork();
+    players[1][4] = 0;
+    branch_start();
+    players[1][4] = 1;
+    branch_end();
+    arrow_selected();
+    branch_end();
+    expect_recovery();
+
+    setup();
+    open_fork();
+    arrow_selected();
+    branch_start(); // interrupt after the selection
+    branch_end();
+    branch_end();
+    CHECK(reads == 1 && !writes);
+    reads = 0;
+    expect_recovery();
+
+    setup();
+    branch_start();
+    arrow_selected(); // invalid event does not retire the outer call
+    cycle();
+    branch_end();
+    expect_recovery();
+}
+
+static void reject_depth_overflow(void) {
+    setup();
+    for (int i = 0; i < 256; ++i) branch_start();
+    cycle();
+    for (int i = 0; i < 256; ++i) branch_end();
+    cycle();
+    CHECK(!reads && !writes);
+}
+
 // Same scripted turn twice. Only the stand-in consumes the streams or writes
 // the game's next route. No random or controller API is linked into these tests.
 static unsigned draws, inputs;
@@ -278,7 +346,9 @@ int main(void) {
     reject_invalid_state();
     reject_wrong_decision();
     reject_context_change();
+    reject_overlap();
     compare_control();
+    reject_depth_overflow(); // permanent rejection is deliberate after saturation
     printf("tests/observer.c: %d passed, %d failed, 0 not run\n", passed, failed);
     return failed != 0;
 }

@@ -2,8 +2,10 @@
 
 ## Who uses it
 
-Mario Party Trinity players who want stronger CPU opponents under the same rules.
-Mod developers can test one decision in isolation without any game data.
+The intended audience is Mario Party Trinity players who want stronger CPU
+opponents under the same rules. Mod developers can test one decision in
+isolation without any game data. Our working assumption is that local players
+want both a tougher board opponent and a contest they can tell is fair.
 
 ## What it does
 
@@ -12,11 +14,12 @@ They play minigames between turns. Stars decide the winner, with coins breaking 
 The mod targets the turn-based board game with rules supplied by Trinity. The first
 experiment observes a CPU’s committed exit at a two-way junction on Chilly Waters.
 
-The aim is a tougher opponent and a fair contest. A future route policy can use only
-what a player can see at the fork. It gets no private history, hidden state, future
-rolls or indication of which opponents are human. The observer checks the current
-actor solely to exclude human decisions. The target is zero extra prompts or turns
-before the first choice. Trinity teaches the rules and controls the timing.
+Remembering previous plays is outside the skill being tested at this fork.
+A future route policy gets only what a player can see there. It has no extra
+memory of previous moves or parties, hidden state, future rolls or indication
+of which opponents are human. The observer checks the current actor solely
+to exclude human decisions. The target is zero extra prompts or delay before
+the first choice. Trinity teaches the rules and controls the timing.
 
 ## What it is not
 

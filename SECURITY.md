@@ -18,9 +18,11 @@ floor's numbers, what only this project has and what the floor leaves to it; who
      limits: Trinity v0.2.2, board 0 with tag 0x80, seats 0–3, turn 1 through the
      final turn (at most 127), chain and space bytes 0–127,
      exactly 2 arrows and one 32-bit choice of 0 or 1
-     per branch call. No polling or retries. hostile tests: `tests/observer.c`.
-   - Build and optional test downloads and cached files. `tools/setup.py` verifies exact lengths and
-     SHA-256 digests before parsing or compiling. The optional `tools/live.py`
+     per branch call. Overlap suppresses output until all calls return.
+     At depth 255 observation stops until reload. No polling or retries.
+     hostile tests: `tests/observer.c`, `tests/live.cpp`.
+   - Build and test downloads and cached files. `tools/setup.py` verifies exact lengths and
+     SHA-256 digests before parsing or compiling. The test driver `tools/live.py`
      uses the same checks. Both extract regular files into temporary directories.
      limits: 4 source archives and 2 symbol tables for packaging, plus 2 archives
      and 1 patch for the native hook test. Each download takes at most 120 seconds
@@ -37,8 +39,9 @@ floor's numbers, what only this project has and what the floor leaves to it; who
    board state and writes a fixed record to the game's debug output. It requests
    no extra privileges, filesystem access or network access. The build pins external
    inputs in `tools/setup.py`. The project commit fixes the observer and scripts.
-   The optional native test compiles and executes the newly built hooks. Run it
-   only in a trusted, private checkout. Its extra pins are in `tools/live.py`.
+   The native test compiles and executes the newly built hooks. Locally, run it
+   only in a trusted, private checkout. CI runs it on an ephemeral Linux runner
+   without persisted credentials. Its extra pins are in `tools/live.py`.
 10. **Licences:** the core's licence check with this project's config (`checks/licences.json`), and its audit of
     what no lockfile holds (`checks/licences-audit.json`).
     Nothing ships yet. The upstream tools and symbol tables stay outside the mod.

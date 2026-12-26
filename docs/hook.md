@@ -79,13 +79,16 @@ The [data symbols][data] give `GwSystem` at 0x800CD058 and `GwPlayer` at
 0x800D1108. [The pinned layout][layout] gives the byte offsets and 0x38 player
 stride. The observer indexes only the current seat after bounds checks. Each
 step rechecks the board, CPU flag, turn, total turns, seat and source. Unexpected
-callbacks clear the pending observation. No overlay pointer survives a callback.
+callbacks clear the pending observation. Each entry counts until its return,
+including unsupported turns. Overlapping calls produce no record. A later
+standalone fork can report once all calls return. If 255 calls are outstanding
+the observer stays silent until reloaded. No overlay pointer survives a callback.
 
 ## What remains unproved
 
 The hooks assume stock, serial fork processing. An unrelated mod could change
 the same state or interleave calls. Synthetic tests exercise the actual hook
-bodies with invented byte arrays and return values. An [optional test](live.md)
+bodies with invented byte arrays and return values. The [LiveRecomp test](live.md)
 also runs the packaged hooks on synthetic memory. These checks cannot establish
 the contents of the board tables, prove that the runtime dispatches these
 hooks, or confirm movement. A live party must establish those results.

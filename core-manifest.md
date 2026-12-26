@@ -12,6 +12,7 @@ Floor: whole. Kinds: game.
 | Slot | Here |
 | --- | --- |
 | *owner's account* | `HaakTuah` |
+| *follows* | `releases` |
 | *progress file* | `docs/PROGRESS.md` |
 | *report* | the PR's description |
 | *settling references* | `docs/purpose.md`, `AGENTS.md` and the entry's own text |
