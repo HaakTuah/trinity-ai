@@ -34,14 +34,19 @@ Before starting a party, open
 Leave other mods disabled for this check. Start a fresh offline Chilly Waters party
 with a CPU and a human. At a two-arrow CPU fork, watch which arrow starts
 highlighted, which remains as the other shrinks and which way the player moves.
-Compare the turn, seat and arrow to exactly one line on standard output. Check
-that a human taking the same fork produces none. Output may be buffered until
-the game exits cleanly. Console routing is untested, so silence is inconclusive.
+Watch a human take the same fork. Output may be buffered until the game exits cleanly.
 
-After the check, return to the launcher, open **Mods** and disable the observer
-before starting another party. Keep game files and saves local. Do not save full logs.
-Record only whether the CPU line matched and the human turn stayed silent.
-A missing or ambiguous result leaves the [live check](https://github.com/HaakTuah/trinity-ai/issues/6) open.
+- **Pass** if exactly one CPU line matches the turn, seat and chosen exit, the
+  human turn stays silent and play continues normally.
+- **Fail** on a mismatch, duplicate, human record or disrupted play.
+- **Inconclusive** if no failure is evident but the CPU line is missing,
+  you miss the fork or the movement is unclear. Console routing is untested.
+
+A failure or inconclusive check leaves [#6](https://github.com/HaakTuah/trinity-ai/issues/6)
+open. After any result, return to the launcher, open **Mods** and disable the
+observer before another party. Keep game files and saves local. Record only
+the outcome and whether the CPU line matched and the human turn stayed silent.
+Do not save or share full logs.
 
 ## Evidence for the four hooks
 

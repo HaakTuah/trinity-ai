@@ -25,8 +25,8 @@ The guide lists the extra verified downloads for this optional local test.
 ## One local check
 
 To see whether a CPU’s reported choice matches its movement in Chilly Waters,
-follow the [desktop check](docs/hook.md#one-local-check). It covers setup,
-what to look for on CPU and human turns, and how to disable the observer.
+start with the [record key and desktop check](docs/hook.md#read-one-record).
+It covers setup, CPU and human turns, and how to disable the observer.
 Keep game files and saves local. Do not save or share full logs.
 
 The [project plan](docs/purpose.md) explains how to compare a later proposal against

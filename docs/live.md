@@ -14,7 +14,7 @@ choice, run `LLVM=18 python3 -B -m tools.live`. A local build can stop at
 printed digest against the package in memory. It uses the packaging tool's
 N64Recomp source, applies MP3's pinned N64Recomp-browser patch and adds two
 gitlinked libraries, Rabbitizer and SLJIT. It also verifies three files from
-[N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime/tree/cdf5abbd5026fef5c364c676e4667c45e42b6863).
+[the pinned N64ModernRuntime](hook.md#evidence-for-the-four-hooks).
 These are its GPLv3 `COPYING`, `librecomp/src/mod_hooks.cpp` and
 `librecomp/src/print.cpp`. The driver checks each download and cached copy
 by size and SHA-256. Only the temporary test build uses this code.
@@ -31,9 +31,8 @@ register and collect output bytes using the runtime's calling convention.
 Expect eight CPU records and ten silent controls at each of two load
 addresses. The controls cover a human, another board, a guest marker, an
 untagged board, one and three arrows, two invalid selections and two patterns
-of overlapping fork calls. Calling
-the outer return twice must still yield only one record. Synthetic game RAM
-is read-only during every hook. A marker at the random seed address must
+of overlapping fork calls. Calling the outer return twice must still yield only one record.
+Synthetic game RAM is read-only during every hook. A marker at the random seed address must
 survive unchanged. Only the test stack and current mod page stay writable
 in the simulated address space.
 
