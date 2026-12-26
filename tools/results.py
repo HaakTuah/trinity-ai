@@ -41,7 +41,8 @@ class Cases(unittest.TextTestResult):
 
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
-        self.stream.writeln(f"\nnot run: {test} ({reason})")
+        fixture = "" if test.countTestCases() else "fixture "
+        self.stream.writeln(f"\nnot run: {fixture}{test} ({reason})")
 
 
 def python_cases(suite, stream=None):
@@ -55,7 +56,9 @@ def python_cases(suite, stream=None):
                 result.failures + result.errors + result.expectedFailures if case.countTestCases()}
     failures.update(result.unexpectedSuccesses)
     passed = result.passed
-    return Counts(passed, len(failures), selected - passed - len(failures)), result.wasSuccessful()
+    # unittest accepts skips, including teardown skips after all methods passed.
+    ok = result.wasSuccessful() and not result.skipped
+    return Counts(passed, len(failures), selected - passed - len(failures)), ok
 
 
 def native(suites):

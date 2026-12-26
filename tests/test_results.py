@@ -36,6 +36,23 @@ class TestResults(unittest.TestCase):
             self.assertFalse(results.report({"Python": results.Counts(1, 0, 1)}))
         self.assertIn("Overall: 4 passed, 1 failed, 1 not run", output.getvalue())
 
+    def test_skipped_teardown_keeps_method_count_but_fails_suite(self):
+        class Example(unittest.TestCase):
+            def test_ok(self):
+                pass
+
+            @classmethod
+            def tearDownClass(cls):
+                raise unittest.SkipTest("cleanup unavailable")
+
+        output = StringIO()
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Example)
+        counts, ok = results.python_cases(suite, output)
+        self.assertEqual(counts, results.Counts(1, 0, 0))
+        self.assertFalse(ok)
+        self.assertIn("fixture tearDownClass", output.getvalue())
+        self.assertIn("cleanup unavailable", output.getvalue())
+
     def test_interrupted_and_invalid_trials(self):
         counts = results.Counts(unrun=4)
         live.progress(counts, b">+>")
