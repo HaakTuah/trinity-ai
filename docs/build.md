@@ -61,17 +61,93 @@ path is outside the mod build. Desktop Trinity loads the packaged MIPS code.
 
 ## Which revision to use
 
-Build against **v0.2.2**. In the source trees checked on 2026-12-26, the release
-and the development branch used different MP3 and engine commits.
+Build against **v0.2.2**. On 2026-12-26 at 05:57 UTC Trinity published
+[v0.2.3](https://github.com/n64hub/mario-party-trinity-recomp/releases/tag/v0.2.3).
+The release and development snapshots below point to the same MP3 revision
+but are distinct Trinity commits.
 
 | Trinity | MP3 | Mario Party engine |
 | --- | --- | --- |
-| v0.2.2 (`7e47bd0d`) | `48c65bec` | `d65d2baf` |
-| [Development snapshot](https://github.com/n64hub/mario-party-trinity-recomp/tree/6eae4ac86cd2853f978c4626601911b6e80506c3/lib) | [`a81185b6`](https://github.com/n64hub/mario-party-3-recomp/tree/a81185b6300418ba51a88c64770a8241353b7379/lib) | `5db4098d` |
+| Target v0.2.2 (`7e47bd0d`) | `48c65bec` | `d65d2baf` |
+| [v0.2.3 (`9986d117`)](https://github.com/n64hub/mario-party-trinity-recomp/tree/9986d1172a5f33fa466df3746eae1878816fe6ab/lib) | [`a81185b6`](https://github.com/n64hub/mario-party-3-recomp/tree/a81185b6300418ba51a88c64770a8241353b7379/lib) | `5db4098d` |
+| [Development (`3da3cffb`)](https://github.com/n64hub/mario-party-trinity-recomp/tree/3da3cffbe60d236e5a1749c3cde8e75a6410ad17/lib) | `a81185b6` | `5db4098d` |
 
-The MP3 symbol tables, Trinity board and Bowser Bomb patch files, MP3 game source
-revision, N64ModernRuntime and N64Recomp-browser pins matched. Other patches
-differed. These matches do not establish compatibility with a development build.
+Both MP3 symbol tables have identical Git blob IDs across these revisions.
+MP3's game source, N64ModernRuntime and N64Recomp-browser pins also match.
+But v0.2.3 changes Trinity's mod guide and `mp3-patches/boards.c`. Even
+though the game ID and the board lines cited in the hook evidence still
+match, the different engine and patches need a separate compatibility review.
+
+## Reviewing the pins
+
+[Dependabot](../.github/dependabot.yml) covers Actions. At each version review
+use a trusted checkout with its own clean, verified `build/cache/` from
+setup and the packaged-hook test. Keep the reference cache intact. Never run
+unreviewed candidate code. This offline check intercepts each driver's
+download requests and skips extraction, compilation and installation.
+It checks each file against the existing cache, the symbol paths against
+`mod.toml` and source revisions against the [licence audit](../checks/licences-audit.json).
+
+```sh
+python3 -B - <<'PY'
+import json, tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from tools import setup, live, verify
+
+inputs = tomllib.loads(Path('mod.toml').read_text())['inputs']
+verify.verify_inputs(inputs)
+tables = [inputs['func_reference_syms_file'], *inputs['data_reference_syms_files']]
+if sorted(tables) != sorted(str(setup.CACHE / name) for name in setup.TABLES):
+    raise SystemExit(f'Reconcile TABLES with {tables} in mod.toml.')
+
+entries = json.loads(Path('checks/licences-audit.json').read_text())['entries']
+audit = [(e['name'], e['version']) for e in entries if e['kind'] == 'tool' and 'version' in e]
+cache, files, pins = set(setup.CACHE.iterdir()), {}, set()
+
+def receipt(url, path, size, digest):
+    if path not in cache or files.setdefault(path, url) != url:
+        raise SystemExit(f'Review missing or conflicting input {path.name}.')
+    setup.check(path, size, digest)
+    for repo, rev in audit:
+        archive = url == f'https://codeload.github.com/{repo}/tar.gz/{rev}'
+        raw = url.startswith(f'https://raw.githubusercontent.com/{repo}/{rev}/')
+        name = repo.split('/')[-1] + '.tar.gz' if archive else url.split('/')[-1]
+        if raw and repo == 'N64Recomp/N64ModernRuntime':
+            name = 'runtime-' + name
+        if (archive or raw) and path.name == name:
+            pins.add((repo, rev))
+            print(path.name, size, digest, url)
+            return
+    raise SystemExit(f'Review path and audited origin for {path.name} at {url}.')
+
+setup.fetch = live.fetch = receipt
+with TemporaryDirectory() as tmp, patch('tarfile.open'), patch('subprocess.run'), patch.object(Path, 'replace'):
+    with patch.object(setup, 'print', create=True):
+        setup.setup()
+    live.sources(Path(tmp))
+if extra := cache - files.keys():
+    raise SystemExit(f'Review unexpected cache files {extra}.')
+if stale := [row for row in audit if row not in pins or audit.count(row) != 1]:
+    raise SystemExit(f'Review duplicate or unused audit rows {stale}.')
+print(len(pins), 'source pins,', len(files), 'verified files')
+PY
+```
+
+Each request prints its cache name, length, SHA-256 and source URL.
+Shared archives appear twice. Review full paths and compare each commit
+with the gitlink (submodule commit) in its parent. Start at the target's
+`docs/mods.md`. Repeat separately for the [latest release](https://github.com/n64hub/mario-party-trinity-recomp/releases/latest)
+and development head. Follow Trinity's `lib/` to MP3, MP3's `lib/` to the
+engine, game source, browser patch and runtime, then the runtime to
+N64Recomp and its `lib/` dependencies, including Rabbitizer and SLJIT.
+
+Compare both `syms/` blobs, the patch and other raw files at those pins.
+Record differences, including missing or additional files. A cache match
+alone cannot verify upstream contents or hooks. Keep the target and inputs
+together until the hook evidence, build, packaged tests and local observation
+support a change.
 
 ## What the checks prove
 
