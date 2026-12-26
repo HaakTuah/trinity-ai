@@ -4,8 +4,9 @@
 
 The intended audience is Mario Party Trinity players who want stronger CPU
 opponents under the same rules. Mod developers can test one decision in
-isolation without any game data. Our working assumption is that local players
-want both a tougher board opponent and a contest they can tell is fair.
+isolation without any game data. The [stand-in predicts][prediction] that local
+players want CPUs that pick better routes and a fair contest where
+they can see how a CPU got ahead. Both predictions remain untested.
 
 ## What it does
 
@@ -18,8 +19,23 @@ Remembering previous plays is outside the skill being tested at this fork.
 A future route policy gets only what a player can see there. It has no extra
 memory of previous moves or parties, hidden state, future rolls or indication
 of which opponents are human. The observer checks the current actor solely
-to exclude human decisions. The target is zero extra prompts or delay before
-the first choice. Trinity teaches the rules and controls the timing.
+to exclude human decisions. Trinity teaches the rules and controls the timing.
+
+### Time to the first choice
+
+Time a fresh offline Chilly Waters party from launching Trinity to the first
+frame a human can choose between legal board actions with different consequences.
+Include startup, setup and earlier play. Menus and forced moves do not count
+as choices. Stop before the player responds, even if no CPU has seen a fork.
+
+The [provisional target][prediction] is a candidate median at or below the
+stock median. Record the budget in seconds from repeated unmodified runs
+before testing a candidate. Match the Trinity build, machine, settings, starts
+and input timings. Unmatched runs leave the result open.
+
+Separately, aim for **zero extra prompts and zero added frames of waiting**
+at each matched choice. Compare frames to check the wait. Both targets are
+unmeasured. Timing is outside the [local observation](hook.md#one-local-check).
 
 ## What it is not
 
@@ -36,5 +52,7 @@ can run for a meaningful comparison. Synthetic tests answer none of these questi
 ## Milestones
 
 1. [#2](https://github.com/HaakTuah/trinity-ai/issues/2) — See one CPU choice and confirm that a human turn stays silent.
-2. [#3](https://github.com/HaakTuah/trinity-ai/issues/3) — Score both routes without acting. Only then try one reversible CPU change.
-3. [#4](https://github.com/HaakTuah/trinity-ai/issues/4) — Time complete games before scaling. Match candidate and control by seed and seat against three strongest stock opponents.
+2. [#3](https://github.com/HaakTuah/trinity-ai/issues/3) — [Score both routes](choices.md#proposed-trial) without acting. Only then consider one reversible CPU change.
+3. [#4](https://github.com/HaakTuah/trinity-ai/issues/4) — [Time complete games](party-trial.md) before scaling. Match candidate and control by seed and seat against three strongest stock opponents.
+
+[prediction]: https://github.com/HaakTuah/trinity-ai/issues/17#issuecomment-8085575101
