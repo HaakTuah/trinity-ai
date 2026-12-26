@@ -1,4 +1,4 @@
-.PHONY: all setup test package
+.PHONY: all setup test native package
 all: test
 
 # Compile only against the observer's ABI declarations. No game headers needed.
@@ -15,9 +15,11 @@ build:
 	mkdir -p build
 
 test: | build
+	python3 -B -m tools.results
+
+native: | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 tests/observer.c -o build/test_observer
 	build/test_observer
-	python3 -B -m unittest discover -s tests
 
 package: | build
 	clang-$(LLVM) $(MIPS) -c src/observer.c -o build/observer.o

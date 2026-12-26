@@ -1,21 +1,38 @@
 # Checking the packaged hooks
 
-After [setup](build.md), run `python3 -B -m tools.live` from the checkout root.
 Use x86-64 Linux with 4 KiB pages, GNU patch (tested with 2.8), and support for
 just-in-time compilation. Run only in a trusted checkout. This test executes
 native code. It takes no path to a mod or game.
 
+From the checkout root, run [`make setup`](build.md), then prepare the
+additional test inputs. Once preparation succeeds you can disconnect.
+
+```sh
+python3 -B -m tools.live --prepare
+python3 -B -m tools.live --with-native
+```
+
+The second command runs `make test` and the packaged checks offline. Omit
+`--with-native` for packaged checks alone. Each run rechecks the input
+lengths and digests. If any file fails verification, [check the cache](build.md)
+and repeat both preparation steps before retrying.
+
 The [CI workflow](../.github/workflows/observer.yml) requires this test on
-full runs and whenever `tests/live.cpp` is selected. To match its compiler
-choice, run `LLVM=18 python3 -B -m tools.live`. A local build can stop at
+full runs and when it selects `tests/live.cpp` or `tests/turns.inc`. To match
+its compiler choice, run `LLVM=18 python3 -B -m tools.live`. A local build can stop at
 `make package` if only the mod is needed.
 
 [The driver](../tools/live.py) runs a fresh `make package` and checks its
 printed digest against the package in memory. It uses the packaging tool's
 N64Recomp source, applies MP3's pinned N64Recomp-browser patch and adds two
-gitlinked libraries, Rabbitizer and SLJIT. The first run downloads these three
-inputs into the verified cache. The driver builds the test in a temporary
-directory. Nothing from this test goes into the mod.
+gitlinked libraries, Rabbitizer and SLJIT. Only `--prepare` downloads the patch
+and these two libraries. The driver builds the test in a temporary directory.
+Nothing from this test goes into the mod.
+
+The totals count native C assertions, discovered Python test methods and
+one [registered turn](../tests/turns.inc) per load address. A skipped method
+counts as not run. If a packaged trial aborts, that trial fails and the
+remaining trials count as not run. Either outcome fails the command.
 
 [The test](../tests/live.cpp) parses the package's actual symbol and code
 segments and compiles its MIPS functions with LiveRecomp. It checks four

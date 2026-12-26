@@ -48,6 +48,20 @@ static void invoke(recomp_func_t *function, uint8_t *rdram, int result = 45) {
 // throughout every hook, including the debug call and the duplicate return.
 #define BYTE(offset) rdram[(offset) ^ 3]
 enum Overlap { NONE, TRIPLE, SIBLINGS };
+struct Trial {
+    int seat, pick, arrows, cpu, board, tag, expected;
+    Overlap overlap = NONE;
+};
+static constexpr Trial turns[] = {
+#include "turns.inc"
+};
+
+// Keep progress through an assertion failure without touching runtime output.
+static void mark(char event) {
+    static FILE *progress = fopen("progress", "wb");
+    assert(progress && fputc(event, progress) == event && !fflush(progress));
+}
+
 static void trial(uint8_t *rdram, int seat, int pick, int arrows, int cpu, int board, int tag, int expected,
                   Overlap overlap = NONE) {
     calls = logs = 0;
@@ -164,24 +178,17 @@ int main(int argc, char **argv) {
     assert(!mprotect(rdram, GAME, PROT_READ | PROT_WRITE));
     assert(!mprotect(rdram + STACK - 4096, 4096, PROT_READ | PROT_WRITE));
     assert(code.size() + section.bss_size < 4096);
-    for (int base : {16 << 20, 18 << 20}) {
+    for (int base : {TEST_BASES}) {
         assert(!mprotect(rdram + base, 4096, PROT_READ | PROT_WRITE));
         addr = (int32_t)(0x80000000u + base);
         for (size_t i = 0; i < code.size(); ++i) BYTE(base + i) = code[i];
-        trial(rdram, 0, 0, 2, 1, 0, 0x80, 0, TRIPLE);
-        trial(rdram, 0, 0, 2, 1, 0, 0x80, 0, SIBLINGS);
-        for (int s = 0; s < 4; ++s)
-            for (int e = 0; e < 2; ++e) trial(rdram, s, e, 2, 1, 0, 0x80, 1);
-        trial(rdram, 0, 0, 2, 0, 0, 0x80, 0);
-        trial(rdram, 0, 0, 2, 1, 1, 0x80, 0);
-        trial(rdram, 0, 0, 1, 1, 0, 0x80, 0);
-        trial(rdram, 0, 0, 3, 1, 0, 0x80, 0);
-        trial(rdram, 0, -1, 2, 1, 0, 0x80, 0);
-        trial(rdram, 0, 2, 2, 1, 0, 0x80, 0);
-        trial(rdram, 0, 0, 2, 1, 0, 0x81, 0);
-        trial(rdram, 0, 0, 2, 1, 0, 0, 0);
+        for (auto t : turns) {
+            mark('>');
+            trial(rdram, t.seat, t.pick, t.arrows, t.cpu, t.board, t.tag, t.expected, t.overlap);
+            mark('+');
+        }
         assert(!mprotect(rdram + base, 4096, PROT_NONE));
-        printf("Base %08x passed 8 CPU choices and 10 negative controls with protected game RAM.\n", unsigned(addr));
+        printf("Base %08x passed %zu trials with protected game RAM.\n", unsigned(addr), std::size(turns));
     }
     munmap(rdram, RAM);
 }

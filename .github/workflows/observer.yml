@@ -41,34 +41,52 @@ jobs:
             echo 'Observer selection failed. Mend: Check the base checkout and checks/shape.json, then rerun selection.' >&2
             exit 1
           }
-      - name: Run offline tests
+      - name: Include native tests in this run
         if: >-
           env.RUN == 'all' ||
           contains(env.RUN, ' tests/observer.c ') ||
           contains(env.RUN, ' tests/test_setup.py ') ||
+          contains(env.RUN, ' tests/test_results.py ') ||
           contains(env.RUN, ' tests/test_verify.py ') ||
           contains(env.RUN, ' tests/test_party_trial.py ')
-        run: |
-          make test || {
-            echo 'Offline tests failed. Mend: Reproduce with make test and correct the reported build error or regression.' >&2
-            exit 1
-          }
+        run: echo 'NATIVE=1' >> "$GITHUB_ENV"
       - name: Build the packager from verified sources
         run: |
           make setup || {
             echo 'Packager setup failed. Mend: Check the host tools and pinned inputs in docs/build.md before rerunning make setup.' >&2
             exit 1
           }
+      - name: Prepare verified packaged-hook inputs
+        id: prepare
+        if: env.RUN == 'all' || contains(env.RUN, ' tests/live.cpp ') || contains(env.RUN, ' tests/turns.inc ')
+        run: |
+          python3 -B -m tools.live --prepare || {
+            echo 'Test setup failed. Mend: Verify the input cache and repeat preparation in docs/live.md.' >&2
+            exit 1
+          }
       # The packaged-hook driver also runs make package and verifies its output.
       - name: Run packaged hooks on synthetic memory
-        if: env.RUN == 'all' || contains(env.RUN, ' tests/live.cpp ')
+        id: live
+        shell: bash ${{ github.workspace }}/core/scripts/offline.sh {0}
+        if: "!cancelled() && (env.RUN == 'all' || contains(env.RUN, ' tests/live.cpp ') || contains(env.RUN, ' tests/turns.inc '))"
+        env:
+          UNPREPARED: ${{ steps.prepare.outcome != 'success' && '1' || '' }}
         run: |
-          LLVM=18 python3 -B -m tools.live || {
+          LLVM=18 python3 -B -m tools.live ${NATIVE:+--with-native} ${UNPREPARED:+--unprepared} || {
             echo 'Packaged hooks failed. Mend: Check the build and JIT prerequisites in docs/live.md and reproduce with LLVM=18 python3 -B -m tools.live.' >&2
             exit 1
           }
+      - name: Run native tests alone
+        if: "!cancelled() && steps.live.outcome == 'skipped' && env.NATIVE == '1'"
+        shell: bash ${{ github.workspace }}/core/scripts/offline.sh {0}
+        run: |
+          make test || {
+            echo 'Offline tests failed. Mend: Reproduce with make test and correct the reported build error or regression.' >&2
+            exit 1
+          }
       - name: Package and check the observer
-        if: env.RUN != 'all' && !contains(env.RUN, ' tests/live.cpp ')
+        if: steps.live.outcome == 'skipped'
+        shell: bash ${{ github.workspace }}/core/scripts/offline.sh {0}
         run: |
           make package LLVM=18 || {
             echo 'Observer packaging failed. Mend: Check Clang and LLD 18 and the reported target or hook mismatch, then rerun make package LLVM=18.' >&2
