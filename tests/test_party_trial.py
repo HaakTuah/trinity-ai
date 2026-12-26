@@ -6,7 +6,7 @@ from io import StringIO
 import unittest
 from unittest.mock import patch
 
-from tools.party_trial import main
+from tools.party_trial import COMMANDS, USAGE, main
 
 
 class Terminal(StringIO):
@@ -20,6 +20,13 @@ class PartyTrial(unittest.TestCase):
         with redirect_stdout(out):
             status = main(args, Terminal(markers))
         return status, out.getvalue()
+
+    def test_command_boundary(self):
+        self.assertEqual(set(COMMANDS), {"plan", "pilot"})
+        with redirect_stdout(StringIO()) as out, self.assertRaises(SystemExit) as refused:
+            main(["unknown", "1"], Terminal())
+        self.assertEqual(refused.exception.code, USAGE)
+        self.assertEqual(out.getvalue(), "")
 
     def test_matched_schedule(self):
         args = ["plan", "0", "4294967295", "18", "9"]
