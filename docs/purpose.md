@@ -33,9 +33,16 @@ stock median. Record the budget in seconds from repeated unmodified runs
 before testing a candidate. Match the Trinity build, machine, settings, starts
 and input timings. Unmatched runs leave the result open.
 
-Separately, aim for **zero extra prompts and zero added frames of waiting**
-at each matched choice. Compare frames to check the wait. Both targets are
-unmeasured. Timing is outside the [local observation](hook.md#one-local-check).
+Separately, aim for **zero extra prompts, zero added frames and zero added
+wait** at each matched choice. At a CPU fork, compare the same approach
+from the first visible step into the junction to the first visible step
+along the chosen exit. Count prompts and game frames. Use display timestamps
+to compare elapsed time and individual frame durations so a held frame counts
+even when the game advances the same number of frames. If the endpoints
+cannot be matched or timing is too coarse or noisy to distinguish a stall,
+leave the wait unverified.
+
+Both targets are unmeasured. Timing is outside the [local observation](hook.md#one-local-check).
 
 ## What it is not
 
