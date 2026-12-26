@@ -14,7 +14,8 @@ This example uses invented values from the [native test](../tests/observer.c).
 ```
 
 - `P2` means player array slot 1, displayed one-based. The controller port can differ.
-- Arrow 1 starts highlighted. Arrow 2 is the other exit. Neither number fixes a compass direction.
+- `arrow=1` means the first exit in the pair (index 0), the default.
+  `arrow=2` means the other exit (index 1). Neither has a fixed compass direction.
 - `from` and `next` are zero-based chain/space pairs. The latter is the next
   space scheduled by the board. The hook runs before the subsequent walk.
 
@@ -32,15 +33,24 @@ MarioPartyTrinityRecompiled.exe | findstr /L /C:"[trinity-ai]"
 Before starting a party, open
 **Mods > Install Mods**, select `build/trinity_ai.nrm` and enable **Trinity AI Observer**.
 Leave other mods disabled for this check. Start a fresh offline Chilly Waters party
-with a CPU and a human. At a two-arrow CPU fork, watch which arrow starts
-highlighted, which remains as the other shrinks and which way the player moves.
-Watch a human take the same fork. Output may be buffered until the game exits cleanly.
+with a CPU and a human. Compare their turns at **one two-arrow fork**, in
+either order. Both must approach from the same space and see the same two exits.
 
-- **Pass** if exactly one CPU line matches the turn, seat and chosen exit, the
-  human turn stays silent and play continues normally.
-- **Fail** on a mismatch, duplicate, human record or disrupted play.
-- **Inconclusive** if no failure is evident but the CPU line is missing,
-  you miss the fork or the movement is unclear. Console routing is untested.
+- **Human turn.** Keep the stick centered initially and wait before confirming.
+  The arrow pulsing by default is arrow 1. The other is arrow 2. Then play
+  normally and check that the human turn produces no observer line.
+- **CPU turn.** Note the turn and seat. Watch which arrow remains as the other
+  shrinks and which exit the CPU takes. Use the human turn to number the exits,
+  even if the first pulse you notice on the CPU turn is on arrow 2.
+
+Output may be buffered until the game exits cleanly. Console routing is untested.
+
+- **Pass** if exactly one CPU line matches the turn, seat, surviving arrow and
+  movement, the human turn stays silent and play continues normally.
+- **Fail** on a clear mismatch, duplicate, human record or disrupted play.
+- **Inconclusive** if no failure is evident but the CPU line is missing, the
+  approaches or exits differ, or you cannot verify the default pulse, turn,
+  seat, surviving arrow or movement.
 
 A failure or inconclusive check leaves [#6](https://github.com/HaakTuah/trinity-ai/issues/6)
 open. After any result, return to the launcher, open **Mods** and disable the
@@ -67,13 +77,16 @@ these overlay and address pairs. Other overlays including `name_81` and
    saves are excluded. [MP3 resolves player −1][cpu] to the current seat and
    tests bit 0 of its status. Only seats 0–3 qualify. [Bowser][bowser] can
    temporarily use slot 4 and [a different decision rule][tree].
-2. **Identify the choice.** In the [board handler][branch], each row has a
-   pair of links. [Window construction][build] calls [the append routine][add]
-   once per nonnegative space ID. Require exactly two completed appends. The
-   [CPU path][branch] runs the game's tree and queues arrow changes and confirmation.
-   [The highlight][highlight] starts at zero and the [selector][selector]
-   waits for the window process before returning its final signed 32-bit index.
-   The observer reads that result with the [runtime export][result].
+2. **Identify the choice.** The [board handler][branch] uses the incoming space
+   to choose a row of exits. [Window construction][build] calls the
+   [append routine][add] with flags zero for each nonnegative space ID, leaving
+   the initial selection at index 0. Require exactly two completed appends.
+   [Human input][human] leaves that index alone while the stick is centered.
+   [CPU setup][selector] queues a no-op before the board queues any advances
+   and confirmation. The [window loop][highlight] processes each command
+   before pulsing the selected arrow. A viewer can miss the initial pulse.
+   The [selector][selector] waits for the window process to finish and returns
+   its final signed 32-bit index. The observer reads it via the [runtime export][result].
 3. **Verify the effect.** The board uses the first link for zero and the second
    for a nonzero answer. [The setter][setter] updates `nlink` and `nidx` for
    nonnegative arguments. At the outer void return the observer reads both
@@ -120,7 +133,8 @@ No timing, online compatibility or deterministic replay claim follows.
 [setter]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/1006F0.c#L393-L402
 [add]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EA790.c#L27-L91
 [build]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L229-L247
-[highlight]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L32-L130
+[highlight]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L30-L137
+[human]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L149-L180
 [selector]: https://github.com/mariopartyrd/marioparty3/blob/00e1059e2e14403dc5815887250e6deace7fd975/src/overlays/ovl_80_shared_board/EAB00.c#L187-L217
 [result]: https://github.com/N64Recomp/N64ModernRuntime/blob/cdf5abbd5026fef5c364c676e4667c45e42b6863/librecomp/src/mod_hooks.cpp#L96-L98
 [restore]: https://github.com/N64Recomp/N64ModernRuntime/blob/cdf5abbd5026fef5c364c676e4667c45e42b6863/librecomp/src/mod_hooks.cpp#L28-L56
