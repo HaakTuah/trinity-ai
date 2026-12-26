@@ -21,7 +21,7 @@
   ],
   "past": {
     "docs/audits/2026-12-26.md": {
-      "mark": 99308,
+      "mark": 99771,
       "why": "The release-11 recorder and reviewers need every due key together in one dated file. Headings let readers go straight to one topic."
     }
   }
