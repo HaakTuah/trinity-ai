@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 BUILD = Path("build")
 CACHE = BUILD / "cache"
-MP3 = "48c65bec0db46eff507587474e1918a7e0d1d8c6"
+MP3 = "a81185b6300418ba51a88c64770a8241353b7379"
 TABLES = {
     "marioparty3.us.syms.toml":
         (878462, "2f3c5ce93f8280c8bbe2c3fbe7e419cc81b95d50a7a64732377c8787d269100c"),
@@ -63,11 +63,15 @@ def extract_sources(work):
                     archive.extract(member, work / name, filter="data")
 
 
-def setup():
-    CACHE.mkdir(parents=True, exist_ok=True)
+def fetch_tables():
     for name, expected in TABLES.items():
         url = f"https://raw.githubusercontent.com/n64hub/mario-party-3-recomp/{MP3}/syms/{name}"
         fetch(url, CACHE / name, *expected)
+
+
+def setup():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    fetch_tables()
     # Build the sources of just the RecompModTool, N64RecompElf and fmt targets.
     # No upstream build scripts, submodule checkouts or installation required.
     with TemporaryDirectory(dir=BUILD) as tmp:

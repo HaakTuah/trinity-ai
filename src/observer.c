@@ -1,4 +1,4 @@
-// Trinity v0.2.2 guest ABI and call path are pinned in docs/hook.md.
+// Trinity guest ABI and call path are pinned in docs/hook.md.
 #ifndef OBSERVER_FIXTURE
 extern const volatile signed char GwSystem[];
 extern const volatile signed char GwPlayer[][0x38];
