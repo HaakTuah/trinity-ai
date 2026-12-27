@@ -1,0 +1,32 @@
+diff --git a/docs/live.md b/docs/live.md
+index 4cfb958..d2fe9fe 100644
+--- a/docs/live.md
++++ b/docs/live.md
+@@ -53,12 +53,21 @@ trigger the runtime dispatch, selector result and debug writer. The test
+ supplies declarations for a single mod and omits unrelated platform code,
+ export discovery and ordering between mods.
+ 
+-At each address expect 18 paired turns. Both runs start each turn with the
+-same registers, stack and game memory. Their guest call order, final CPU
+-context and all 8 MiB of synthetic game memory must agree. Each callback
+-must restore registers and leave game memory untouched. The observer keeps
+-its own state between turns. Only the instrumented runs of the eight
+-supported turns may emit a line, checked byte for byte.
++Expect 24 paired turns at each address. After the 18 original cases,
++the test runs three turns for each arrow. P1 takes that arrow as a CPU,
++then as a human, then as a CPU again. The turn number, starting space and
++destination change each time. On the human turn and the next CPU turn,
++the outer function uses the selector result to look up the exit in a table,
++then returns 45 for either arrow. The final record must show the exit
++the unhooked turn wrote. Repeating the earlier CPU record fails the test.
++
++Both runs start each turn with the same registers, stack and game memory.
++Their guest call order, final CPU context and all 8 MiB of synthetic game
++memory must agree. Each callback must restore registers and leave game
++memory untouched. The observer keeps its own state between turns. At each
++address the unhooked run stays silent. The instrumented run must emit one
++line for each of 12 supported turns and nothing for the other 12. The
++test checks each line byte for byte.
+ 
+ To check that a missing hook fails this comparison, in a disposable copy
+ insert `in.return_func_hooks.erase(index.at(SELECT));` just before

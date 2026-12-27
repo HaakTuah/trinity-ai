@@ -1,0 +1,100 @@
+"""#18 on #26: prove that a zero-exit class cleanup hid a real failure."""
+import hashlib
+import io
+import os
+import resource
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+BASE = "fe04a9a4dcea7472159353ccff6d298c3c0b5aed"
+ROOT = Path.cwd()
+KIT = ROOT / "build"
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit("Replay stopped. " + message)
+
+
+def checked(name, size, digest):
+    path = KIT / name
+    require(not path.is_symlink() and path.is_file() and path.stat().st_size == size,
+            f"Supply the original {name} ({size} bytes).")
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == digest, f"SHA-256 mismatch for {name}.")
+    return data
+
+
+def replay(tmp):
+    guard = tmp / "offline.py"
+    guard.write_bytes(checked("offline.py", 438,
+        "b8b1d84cec21127370f8dcb58bfce58101e55f73091387d343d775785d089121"))
+    patch = checked("proposal-26-fe04a9a4-v3.patch", 10666,
+        "727e9911419027913bee4831bd6c969107ff89c374a65f33f6197fb65603646e")
+    fixture = checked("test_zz_replay.py", 602,
+        "8237386066b3172109131c79b1ded132ab6552967b5aa4415085d31bc499b6eb")
+
+    def run(*args, cwd=ROOT, data=b"", status=0):
+        env = dict(PATH=os.defpath, LC_ALL="C.UTF-8", TMPDIR=str(tmp), HOME=str(tmp),
+                   GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0")
+        result = subprocess.run(["python3", "-I", "-B", "-S", guard, *args],
+                                cwd=cwd, env=env, input=data, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        require(result.returncode == status,
+                f"{args[0]} exited {result.returncode}, expected {status}. "
+                + result.stdout[-500:].decode(errors="replace"))
+        return result.stdout
+
+    require(run("git", "rev-parse", "--show-toplevel", "HEAD").decode().splitlines()
+            == [str(ROOT), BASE], f"Run from the checkout root at {BASE}.")
+    require(not run("git", "status", "--porcelain", "-uall"), "Use a clean checkout.")
+    source = run("git", "archive", "--format=tar", BASE, "--", "Makefile", "src", "tests", "tools")
+    print(f"Clean checkout {BASE}. Verified guard, v3 patch and fixture.")
+
+    def probe(label, patched, combined, inject, status, counts):
+        tree = tmp / label
+        with tarfile.open(fileobj=io.BytesIO(source)) as archive:
+            archive.extractall(tree, filter="data")
+        if patched:
+            log = run("patch", "--batch", "-F0", "-p1", cwd=tree, data=patch)
+            require(b"offset" not in log, "Unexpected patch offset.")
+        if inject:
+            (tree / "tests/test_zz_replay.py").write_bytes(fixture)
+        command = (["python3", "-B", "-m", "tools.live", "--with-native", "--unprepared"]
+                   if combined else ["make", "test"])
+        out = run(*command, cwd=tree, status=status).decode()
+        require(not (tree / "build/cache").exists(), "Unexpected cache.")
+        if inject:
+            markers = ["EARLY FAILURE ENTERED", "DELIBERATE SKIP", "CLEANUP ENTERED"]
+            require(all(out.count(m) == 1 for m in markers)
+                    and out.index(markers[0]) < out.index(markers[1]) < out.index(markers[2])
+                    and "LATE METHOD RAN" not in out, label + " unexpected fixture execution.")
+            for marker in ["SystemExit: 0", "Python suite aborted.", "AssertionError: EARLY ASSERTION"]:
+                require((marker in out) == patched, label + " unexpected diagnostic for " + marker)
+        require(("not run: packaged hooks need successful preparation." in out) == (patched and combined),
+                label + " unexpected preparation diagnostic.")
+        names = ["tests/observer.c", "Python", "tests/live.cpp", "Overall"]
+        actual = [line for line in out.splitlines() if line.partition(":")[0] in names or line.startswith("Overall (")]
+        expected = [f"{name}: {p} passed, {f} failed, {u} not run" for name, (p, f, u) in counts.items()]
+        require(actual == expected, label + " unexpected totals " + repr(actual))
+        print(f"{label} exit {status}", " | ".join(actual) or "failure, skip and cleanup reached, totals absent")
+
+    probe("base native", False, False, True, 0, {})
+    probe("base combined", False, True, True, 0, {})
+    native = {"tests/observer.c": (388, 0, 0), "Python": (19, 1, 2)}
+    probe("v3 native", True, False, True, 2, {**native, "Overall": (407, 1, 2)})
+    probe("v3 combined", True, True, True, 1,
+          {**native, "tests/live.cpp": (0, 0, 36), "Overall": (407, 1, 38)})
+    probe("v3 clean", True, False, False, 0,
+          {"tests/observer.c": (388, 0, 0), "Python": (19, 0, 0), "Overall": (407, 0, 0)})
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    require(not KIT.is_symlink() and Path(__file__).resolve() == KIT / "replay.py",
+            "Run build/replay.py in the checkout root with a private build directory.")
+    with tempfile.TemporaryDirectory(dir=KIT, prefix="offline replay ") as tmp:
+        replay(Path(tmp))

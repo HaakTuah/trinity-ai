@@ -1,0 +1,30 @@
+// Local fault injection only. Replay one old field or the last line for this seat and arrow.
+static void misreport(uint8_t *rdram, recomp_context *ctx) {
+    std::string line(ctx->r5, ' ');
+    for (size_t i = 0; i < line.size(); ++i) line[i] = MEM_B(i, ctx->r4);
+    const auto seat = line.find(" P") + 2, arrow = line.find("arrow=") + 6;
+    const auto from = line.find("from=") + 5, next = line.find("next=") + 5;
+    const std::string mode = getenv("FAULT");
+    std::string key{line.at(seat), line.at(arrow)};
+    if (mode == "seat") key[0] = '*';
+    if (mode == "arrow") key[1] = '*';
+    static std::unordered_map<std::string, std::string> last;
+    auto &old = last[key];
+    if (!old.empty() && (mode == "seat" || mode == "arrow" || *getenv("PICK") == line.at(arrow))) {
+        std::string current = line;
+        auto stale = [&](size_t at, size_t n) { line.replace(at, n, old, at, n); };
+        if (mode == "seat") stale(seat, 1);
+        else if (mode == "arrow") stale(arrow, 1);
+        else if (mode == "turn") stale(line.find("turn=") + 5, 3);
+        else if (mode == "from-chain") stale(from, 3);
+        else if (mode == "from-space") stale(from + 4, 3);
+        else if (mode == "next-chain") stale(next, 3);
+        else if (mode == "next-space") stale(next + 4, 3);
+        else if (mode == "whole") line = old;
+        else abort();
+        fprintf(stderr, "%s %s %s\n", mode.c_str(), key.c_str(), current == line ? "same" : "changed");
+        old = current;
+    } else old = line;
+    assert(line.size() == ctx->r5 && fwrite(line.data(), 1, line.size(), stdout) == line.size());
+    ctx->r2 = line.size();
+}

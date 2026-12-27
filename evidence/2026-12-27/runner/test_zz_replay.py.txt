@@ -1,0 +1,25 @@
+"""Check #18 when class cleanup terminates normally after a failed method."""
+import unittest
+
+
+class First(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.addClassCleanup(cls.stop)
+
+    @staticmethod
+    def stop():
+        print("CLEANUP ENTERED", flush=True)
+        raise SystemExit(0)
+
+    def test_1_bad(self):
+        print("EARLY FAILURE ENTERED", flush=True)
+        self.fail("EARLY ASSERTION")
+
+    def test_2_skip(self):
+        self.skipTest("DELIBERATE SKIP")
+
+
+class Last(unittest.TestCase):
+    def test_unreachable(self):
+        self.fail("LATE METHOD RAN")

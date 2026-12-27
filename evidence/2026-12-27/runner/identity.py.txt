@@ -1,0 +1,30 @@
+"""Check the 18 documented turn identities at #26, independent of order and counts."""
+import sys
+from collections import Counter
+from pathlib import Path
+
+def rows(path):
+    overlaps = {"NONE": 0, "TRIPLE": 1, "SIBLINGS": 2}
+    for line in Path(path).read_text().splitlines()[1:]:
+        assert line.startswith("{") and line.endswith("},")
+        fields = line[1:-2].split(", ")
+        assert len(fields) in (7, 8)
+        yield (*map(int, fields[:7]), overlaps[fields[7] if len(fields) == 8 else "NONE"])
+
+def expected():
+    for seat in range(4):
+        for pick in range(2):
+            yield seat, pick, 2, 1, 0, 128, 1, 0
+    # Perturb one field of a nominal CPU trial to get each silent control.
+    for index, choices in [(3, [0]), (4, [1]), (5, [129, 0]), (2, [1, 3]),
+                           (1, [-1, 2]), (7, [1, 2])]:
+        for value in choices:
+            trial = [0, 0, 2, 1, 0, 128, 0, 0]
+            trial[index] = value
+            yield tuple(trial)
+
+if __name__ == "__main__":
+    want, got = Counter(expected()), Counter(rows(sys.argv[1]))
+    print(sum(got.values()), "registered,", len(got), "unique")
+    print("missing", list((want - got).elements()), "excess", list((got - want).elements()))
+    sys.exit(want != got)

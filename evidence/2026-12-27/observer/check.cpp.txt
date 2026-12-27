@@ -1,0 +1,95 @@
+// #10: preserve the registered cases and the immediate recovery after each overlap.
+#include <array>
+#include <cstdint>
+#include <iterator>
+#include <utility>
+#include "trials.inc"
+
+constexpr bool has(const auto &rows, Trial t) {
+    for (auto r : rows)
+        if (r.seat == t.seat && r.pick == t.pick && r.arrows == t.arrows &&
+            r.cpu == t.cpu && r.board == t.board && r.tag == t.tag &&
+            r.expected == t.expected && r.overlap == t.overlap) return true;
+    return false;
+}
+constexpr bool covers(const auto &rows) {
+    for (int seat = 0; seat < 4; ++seat)
+        for (int pick = 0; pick < 2; ++pick)
+            if (!has(rows, {seat, pick, 2, 1, 0, 0x80, 1})) return false;
+    std::array<Trial, 10> controls;
+    controls.fill({0, 0, 2, 1, 0, 0x80, 0});
+    controls[0].cpu = 0;    controls[1].board = 1;
+    controls[2].arrows = 1; controls[3].arrows = 3;
+    controls[4].pick = -1;  controls[5].pick = 2;
+    controls[6].tag = 0x81; controls[7].tag = 0;
+    controls[8].overlap = TRIPLE; controls[9].overlap = SIBLINGS;
+    for (auto c : controls) if (!has(rows, c)) return false;
+    return true;
+}
+constexpr bool complete(const auto &rows) {
+    if (std::size(rows) != 18 || !covers(rows)) return false;
+    bool recovering = false;
+    for (auto t : rows) {
+        if (recovering && !t.expected) return false;
+        recovering = t.overlap != NONE;
+    }
+    return !recovering;
+}
+static_assert(complete(turns));
+
+constexpr auto original = std::to_array(turns);
+constexpr int lines(const auto &rows) {
+    int n = 0;
+    for (auto t : rows) n += t.expected;
+    return n;
+}
+static_assert(lines(original) == 8);
+
+// Every same-outcome single-row duplication keeps the count and loses a case.
+constexpr int caught(int expected) {
+    int n = 0;
+    for (auto &dst : original) {
+        if (dst.expected != expected) continue;
+        for (auto &src : original) {
+            if (&src == &dst || src.expected != expected) continue;
+            auto rows = original;
+            rows[&dst - original.data()] = src;
+            if (lines(rows) == 8 && !complete(rows)) ++n;
+        }
+    }
+    return n;
+}
+static_assert(caught(1) == 8 * 7);
+static_assert(caught(0) == 10 * 9);
+
+constexpr bool exchange(int a, int b, bool expect) {
+    auto rows = original;
+    std::swap(rows[a], rows[b]);
+    return covers(rows) && lines(rows) == 8 && complete(rows) == expect;
+}
+// Replace each recovery with the human, preserving even the multiset.
+static_assert(exchange(1, 10, false) && exchange(3, 10, false));
+static_assert(exchange(0, 17, false) && exchange(2, 17, false));
+// Either supported recovery is valid. Independent controls can move too.
+static_assert(exchange(1, 3, true) && exchange(10, 17, true));
+static_assert(exchange(0, 2, true) && exchange(4, 9, true));
+
+#include "fork.inc"
+constexpr auto extended(const auto &prefix) {
+    std::array<Trial, 24> rows{};
+    unsigned count = 0;
+    auto pair = [&](Trial t, const Fork * = nullptr) { rows.at(count++) = t; };
+    for (auto t : prefix) pair(t);
+#include "extra.inc"
+    if (count != rows.size()) throw "registration count";
+    return rows;
+}
+static_assert(lines(extended(original)) == 12);
+constexpr bool masked(int dst, int src) {
+    auto rows = original;
+    rows[dst] = rows[src];
+    auto all = extended(rows);
+    return lines(rows) == 8 && !covers(rows) && !complete(rows) &&
+           lines(all) == 12 && covers(all);
+}
+static_assert(masked(1, 4) && masked(3, 5) && masked(10, 11));

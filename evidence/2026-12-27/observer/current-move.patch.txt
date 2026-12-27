@@ -1,0 +1,161 @@
+--- a/tests/automatic.hpp
++++ b/tests/automatic.hpp
+@@ -40,7 +40,11 @@
+     if (role == 'E') assert(MEM_W(8, ctx->r5) == count - 1);
+     if (role == 'A') assert(MEM_W(0, ctx->r5) == count);
+     if (role == 'S') assert(ctx->r2 == ctx->r6);
+-    if (role == 'F') {
++    if (role == 'F' && ctx->r10) {
++        assert(ctx->r2 == 45 && ctx->r11 == ctx->r10 + 2 * ctx->r6);
++        assert(MEM_BU(0x11, ctx->r4) == MEM_BU(0, ctx->r11));
++        assert(MEM_BU(0x12, ctx->r4) == MEM_BU(1, ctx->r11));
++    } else if (role == 'F') {
+         assert(MEM_BU(0x11, ctx->r4) == 15 - int32_t(ctx->r6));
+         assert(MEM_BU(0x12, ctx->r4) == 2 + int32_t(ctx->r6));
+     }
+@@ -54,8 +58,13 @@
+     if (role != 'F') assert(ftell(stdout) == mark);
+ }
+ 
++struct Fork {
++    int turn, chain, space;
++    uint8_t links[2][2];
++};
++
+ static void compare(uint8_t *rdram, int base, const LiveGeneratorOutput &plain,
+-                    const LiveGeneratorOutput &hooked, Trial t) {
++                    const LiveGeneratorOutput &hooked, Trial t, const Fork *fork = nullptr) {
+     int nest = t.overlap == TRIPLE ? 2 : t.overlap == SIBLINGS ? 3 : 0;
+     std::string leaf = std::string(t.arrows, 'A') + "S";
+     auto calls = nest == 2 ? "EE"+leaf : nest == 3 ? "E"+leaf+"E"+leaf : leaf;
+@@ -63,12 +72,22 @@
+     int player = PLAYERS + 0x38 * t.seat;
+     constexpr gpr kseg = 0xffffffff80000000ull;
+     std::vector<uint8_t> game(GAME);
++    std::string want;
+     recomp_context control;
+     for (bool enabled : {false, true}) {
+         assert(!mprotect(rdram + base, 4096, enabled ? PROT_READ | PROT_WRITE : PROT_NONE));
+         memset(rdram, 0, GAME);
+         memset(rdram + STACK - 4096, 0xcc, 4096);
+         prepare(rdram, t);
++        constexpr int links = COUNTERS + 12;
++        if (fork) {
++            assert(t.pick == 0 || t.pick == 1);
++            BYTE(SYS + 3) = fork->turn;
++            BYTE(player + 0xF) = fork->chain;
++            BYTE(player + 0x10) = fork->space;
++            for (int i : {0, 1}) for (int j : {0, 1})
++                BYTE(links + 2*i + j) = fork->links[i][j];
++        }
+         active = (enabled ? hooked : plain).functions;
+         jumps.clear();
+         dispatches.clear();
+@@ -82,13 +101,14 @@
+         ctx.r5 = kseg + COUNTERS;
+         ctx.r6 = (gpr)(int64_t)t.pick;
+         ctx.r7 = t.arrows;
++        ctx.r10 = fork ? kseg + links : 0;
+         ctx.r15 = nest;
+         long mark = ftell(stdout);
+         active.at(index.at(OUTER))(rdram, &ctx);
+         assert(jumps == calls);
+         assert(dispatches == (enabled ? hooks : ""));
+-        assert(ctx.r2 == ctx.r6 && ctx.r29 == kseg + STACK);
+-        auto want = enabled ? record(t) : "";
++        if (fork) assert(ctx.r2 == 45 && ctx.r29 == kseg + STACK);
++        else assert(ctx.r2 == ctx.r6 && ctx.r29 == kseg + STACK);
+         assert(mark >= 0 && !fflush(stdout) && ftell(stdout) == mark + long(want.size()));
+         std::string actual(want.size(), ' ');
+         assert(pread(fileno(stdout), actual.data(), actual.size(), mark) == ssize_t(want.size()));
+@@ -99,7 +119,15 @@
+             assert(!memcmp(rdram + COUNTERS, counters, sizeof counters));
+             uint32_t seed = 0x10203040 + t.seat;
+             assert(!memcmp(rdram + SEED, &seed, sizeof seed));
+-            assert(BYTE(player + 0x11) == 15 - t.pick && BYTE(player + 0x12) == 2 + t.pick);
++            if (fork) {
++                assert(ctx.r11 == kseg + links + 2 * t.pick);
++                auto chain = BYTE(player + 0x11), space = BYTE(player + 0x12);
++                assert(chain == fork->links[t.pick][0] && space == fork->links[t.pick][1]);
++                want = record(t, fork->turn, fork->chain, fork->space, chain, space);
++            } else {
++                assert(BYTE(player + 0x11) == 15 - t.pick && BYTE(player + 0x12) == 2 + t.pick);
++                want = record(t);
++            }
+             memcpy(game.data(), rdram, GAME);
+             memcpy(&control, &ctx, sizeof ctx);
+         } else {
+@@ -144,10 +172,26 @@
+     auto hooked = compile(guest, in);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
+-        for (auto t : turns) compare(rdram, base, plain, hooked, t);
++        size_t pairs = 0;
++        auto pair = [&](Trial t, const Fork *fork = nullptr) {
++            compare(rdram, base, plain, hooked, t, fork);
++            ++pairs;
++        };
++        for (auto t : turns) pair(t);
++        const size_t original = pairs;
++        // Same player and arrow across a silent human. The previous line must fail.
++        const Fork human{8, 73, 1, {{95, 78}, {41, 92}}};
++        const Fork next{12, 67, 23, {{110, 9}, {32, 101}}};
++        for (int pick : {0, 1}) {
++            Trial cpu{0, pick, 2, 1, 0, 128, 1};
++            pair(cpu);
++            pair({0, pick, 2, 0, 0, 128, 0}, &human);
++            pair(cpu, &next);
++        }
+         for (size_t i = 0; i < code.size(); ++i) assert(BYTE(base + i) == code[i]);
+         assert(!mprotect(rdram + base, 4096, PROT_NONE));
+-        printf("Automatic hooks at %08x passed %zu paired synthetic turns.\n", unsigned(addr), std::size(turns));
++        printf("Automatic hooks at %08x passed %zu paired synthetic turns (%zu original, %zu current-move checks).\n",
++               unsigned(addr), pairs, original, pairs - original);
+     }
+ }
+ } // namespace automatic
+--- a/tests/guest.hpp
++++ b/tests/guest.hpp
+@@ -55,10 +55,19 @@
+     emit(jal(ADD)); emit(0);
+     here(one); here(two);
+     emit(jal(SELECT)); emit(plus(2, 0, 45)); // Distinct pre-selector poison.
++    // With a link table in t2, consume v0 here and return an unrelated value.
++    auto fixed = jump_if_zero(10);
++    emit((2u<<16)|(11u<<11)|(1u<<6));       // sll t3, v0, 1
++    emit((10u<<21)|(11u<<16)|(11u<<11)|0x21); // addu t3, t2, t3
++    emit(i(36, 11, 8, 0)); emit(i(36, 11, 9, 1)); // lbu chain, space
++    emit(plus(2, 0, 45));
++    auto chosen = jump_if_zero(0);
++    here(fixed);
+     emit(plus(8, 0, 15));
+     emit((8u<<21)|(2u<<16)|(8u<<11)|0x23); // subu t0, t0, v0
++    emit(plus(9, 2, 2));
++    here(chosen);
+     emit(byte_store(8, 4, 0x11));
+-    emit(plus(9, 2, 2));
+     here(exit_chain); here(exit_siblings);
+     emit(load(15, 29, 24)); emit(load(31, 29, 28)); emit(plus(29, 29, 32));
+     emit(jr); emit(byte_store(9, 4, 0x12)); // End hook must see the final byte.
+--- a/tests/live.cpp
++++ b/tests/live.cpp
+@@ -66,12 +66,16 @@
+     {0, 0, 2, 1, 0, 129, 0}, {0, 0, 2, 1, 0, 0, 0},
+ };
+ 
+-static std::string record(Trial t) {
++static std::string record(Trial t, int turn, int chain, int space, int next_chain, int next_space) {
+     if (!t.expected) return {};
+     char want[128];
+-    snprintf(want, sizeof want, "[trinity-ai] Chilly Waters turn=003 P%d CPU arrow=%d from=010/007 next=%03d/%03d\n",
+-             t.seat + 1, t.pick + 1, 15 - t.pick, t.pick + 2);
++    snprintf(want, sizeof want, "[trinity-ai] Chilly Waters turn=%03d P%d CPU arrow=%d from=%03d/%03d next=%03d/%03d\n",
++             turn, t.seat + 1, t.pick + 1, chain, space, next_chain, next_space);
+     return want;
++}
++
++static std::string record(Trial t) {
++    return record(t, 3, 10, 7, 15 - t.pick, t.pick + 2);
+ }
+ 
+ static void prepare(uint8_t *rdram, Trial t) {

@@ -1,0 +1,43 @@
+--- a/tests/live.cpp
++++ b/tests/live.cpp
+@@ -2,6 +2,7 @@
+ #ifdef NDEBUG
+ #error "LiveRecomp test requires assertions"
+ #endif
++#include <algorithm>
+ #include <bit>
+ #include <cassert>
+ #include <cstdio>
+@@ -51,11 +52,32 @@
+ struct Trial {
+     int seat, pick, arrows, cpu, board, tag, expected;
+     Overlap overlap = NONE;
++    bool operator==(const Trial&) const = default;
+ };
+ static constexpr Trial turns[] = {
+ #include "turns.inc"
+ };
+ 
++// Counts alone cannot tell whether a duplicate displaced a required case.
++static_assert([] {
++    auto once = [](Trial t) { return std::ranges::count(turns, t) == 1; };
++    for (int seat : {0, 1, 2, 3})
++        for (int pick : {0, 1})
++            if (!once({seat, pick, 2, 1, 0, 128, 1})) return false;
++
++    auto silent = [once](auto field, auto... values) {
++        Trial t{0, 0, 2, 1, 0, 128, 0};
++        for (auto value : {values...}) {
++            t.*field = value;
++            if (!once(t)) return false;
++        }
++        return true;
++    };
++    return silent(&Trial::cpu, 0) && silent(&Trial::board, 1) &&
++           silent(&Trial::arrows, 1, 3) && silent(&Trial::pick, -1, 2) &&
++           silent(&Trial::tag, 0, 129) && silent(&Trial::overlap, TRIPLE, SIBLINGS);
++}(), "Register each required CPU choice and silent control exactly once in tests/turns.inc.");
++
+ // Keep progress through an assertion failure without touching runtime output.
+ static void mark(char event) {
+     static FILE *progress = fopen("progress", "wb");

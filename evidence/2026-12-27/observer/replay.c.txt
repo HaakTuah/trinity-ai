@@ -1,0 +1,73 @@
+// A second return needs a pending event. Distinct histories can send identical lines.
+#define main native_suite_main
+#include "../tests/observer.c"
+#undef main
+
+typedef struct {
+    unsigned char event[sizeof fork_event];
+    signed char board[sizeof system_bytes], seats[sizeof players];
+} Copy;
+
+static void capture(Copy *c) {
+    memcpy(c->event, &fork_event, sizeof fork_event);
+    memcpy(c->board, system_bytes, sizeof system_bytes);
+    memcpy(c->seats, players, sizeof players);
+}
+
+static void restore(const Copy *c, int include_event) {
+    if (include_event) memcpy(&fork_event, c->event, sizeof fork_event);
+    memcpy(system_bytes, c->board, sizeof system_bytes);
+    memcpy(players, c->seats, sizeof players);
+}
+
+enum Mode { STRAY, BYTES_ONLY, FINISHED, PENDING, OTHER_CPU, TO_HUMAN, WHOLE, AGAIN };
+
+static void run(enum Mode mode, int cpu, int added) {
+    Copy before, pending, finished;
+    static const char line[] =
+        "[trinity-ai] Chilly Waters turn=003 P2 CPU arrow=2 from=001/002 next=008/009\n";
+    setup();  // Constant selector. No collector or counters in any copy.
+    if (!cpu) players[1][4] = 4;
+    memcpy(players[2], players[1], sizeof players[2]);
+    capture(&before);
+    open_fork();
+    arrow_selected();
+    CHECK(reads == cpu && writes == 0);
+    capture(&pending);
+    branch_end();
+    CHECK(reads == cpu && writes == cpu);
+    if (cpu) check_report(line);
+    capture(&finished);
+
+    if (mode == WHOLE) restore(&before, 1);
+    else if (mode == FINISHED) restore(&finished, 1);
+    else if (mode != STRAY && mode != AGAIN) {
+        system_bytes[3] = 0;
+        players[1][4] = 0;
+        restore(&pending, mode != BYTES_ONLY);
+    }
+    CHECK(writes == cpu && reads == cpu);
+    if (mode == OTHER_CPU) system_bytes[0xF] = 2;
+    if (mode == TO_HUMAN) players[1][4] = 4;
+    int whole = mode == WHOLE || mode == AGAIN;
+    if (whole) cycle();
+    else branch_end();
+    CHECK(reads == cpu * (1 + whole) && writes == cpu + added);
+    if (added) CHECK(kind == 1 && bytes == sizeof line - 1 && !memcmp(output, line, bytes));
+    CHECK(fork_event.depth == 0 && fork_event.phase == IDLE);
+}
+
+int main(void) {
+    run(STRAY, 1, 0);
+    run(BYTES_ONLY, 1, 0);
+    run(FINISHED, 1, 0);
+    run(PENDING, 1, 1);
+    run(OTHER_CPU, 1, 0);
+    run(TO_HUMAN, 1, 0);
+    run(WHOLE, 1, 1);
+    run(AGAIN, 1, 1);
+    run(PENDING, 0, 0);
+    run(WHOLE, 0, 0);
+    printf("replay.c: %d passed, %d failed, 0 not run\n", passed, failed);
+    return failed != 0;
+}
