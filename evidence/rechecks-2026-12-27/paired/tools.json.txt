@@ -1,0 +1,22 @@
+{
+  "clang-18": [
+    "pool/main/l/llvm-toolchain-18/clang-18_18.1.8-18+b1_amd64.deb",
+    "117432",
+    "0476e0ebad77c0b91a1e3fd5344d79a185745703f954f44673cdf5ba7c88f800"
+  ],
+  "libclang-cpp18": [
+    "pool/main/l/llvm-toolchain-18/libclang-cpp18_18.1.8-18+b1_amd64.deb",
+    "12464464",
+    "0d6b06b620b83d6936a504af7617812eb3a778ccc77d643a80de266992bf3ec9"
+  ],
+  "libllvm18": [
+    "pool/main/l/llvm-toolchain-18/libllvm18_18.1.8-18+b1_amd64.deb",
+    "24987976",
+    "b7494ab739370262e8a2204cc1e24b74c7fab3adcc87c7812a7c208f3ccd229b"
+  ],
+  "lld-18": [
+    "pool/main/l/llvm-toolchain-18/lld-18_18.1.8-18+b1_amd64.deb",
+    "1295188",
+    "61558585e38e50ed031dab35c68bf847342765d5eb6af6cf5903b7eef2bf164d"
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "scope": "fresh local offline reproduction, 2026-12-27 UTC",
+  "head": "a59daee8e89da5f19fd2a677d9c547ec15c02a99",
+  "base": "7709cab3d9f9e52b69f04e328057a76b4b17efde",
+  "original_interrupted_wrapper_exit": null,
+  "node": "v24.22.3",
+  "node_sha256": "acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa",
+  "offline_guard_sha256": "b8b1d84cec21127370f8dcb58bfce58101e55f73091387d343d775785d089121",
+  "lock_sha256": {
+    "core/.packages/package-lock.json": "75d0dd6646add798cebf44fb00986597dc32a2c7c6708dcdacdc1cd0f13249c4",
+    "core/.packages/parser/package-lock.json": "4ed96de314999d5c195040f7e73fbd5335a1c76a7b913abdc84850bf80d38658",
+    "core/.packages/types/package-lock.json": "2741ee59f3ada12e93450456a2565060ead181ddec52574cc3ab6a6e38c60205"
+  },
+  "format": "Each command array contains the child exit status, merged output length in bytes and its SHA-256. Raw output was discarded. Timings may vary.",
+  "each_case": {
+    "selector": [0, 224, "1be65c815fb05be3dc732d493a3e75abb6663864d8418a37d8f2c651c6f4b8a9"],
+    "selection": "RUN=all",
+    "selected_files": 5,
+    "base_python_method_execution": false,
+    "pyright_files": 7,
+    "pyright_errors": 0,
+    "passed_c_assertions": 388,
+    "passed_python_methods": 10
+  },
+  "clean": {
+    "trial_sha256": "10d382be7243c06e66ae3879cd41aa75cb337df46588d94dfd68632aaef45967",
+    "parser": true,
+    "shape": [0, 378, "9cdf2d2e2282868850cf81dc10d22d9c894ef5123b6367271a5ef38ccafa81f8"],
+    "wrapper": [0, 3622, "6143b12077941030e67dfd90cfcfea97fde6bead70fe1d73e7839fad7ceb29c6"],
+    "make_test": [0, 323, "5e880c78201bc3bcb2358d782214de97554e8e884219e8cd27026ed240488af3"],
+    "observed": "19 functions, 46 imports, 11 checks reported passed"
+  },
+  "fixture": {
+    "trial_sha256": "1c3625bf862dc8122d90536bbb94b56b70f40e207e28c1f779e259d024a037e8",
+    "parser": true,
+    "shape": [1, 5220, "9d9ddc051b159ba2ef302705228b62617007d74ec0dc23e5389d55d662247d60"],
+    "wrapper": [1, 8874, "558a74468bc3c6b9e505bae92769134854c116932e56d87b112ee9c7ed17e906"],
+    "make_test": [0, 323, "2ed2a9ab06f10c74ebe766696897f931eda417f9e87d5084c2445c6ae6a3e70a"],
+    "observed": "1 of 11 failed, shape alone, tools/party_trial.py -> fcntl"
+  },
+  "missing": {
+    "trial_sha256": "1c3625bf862dc8122d90536bbb94b56b70f40e207e28c1f779e259d024a037e8",
+    "parser": false,
+    "shape": [0, 758, "f397f39a67e09e4eb9941465ed1917cc4964c344c24615caee806f181c68d8b4"],
+    "wrapper": [0, 4002, "922bce912717074d7edef1258e5073d3b703c0b7f9b10238ae15b699cdff7ccd"],
+    "make_test": [0, 323, "5e880c78201bc3bcb2358d782214de97554e8e884219e8cd27026ed240488af3"],
+    "observed": "Python reader skipped with warning, 0 functions, 0 imports, 11 checks reported passed"
+  }
+}

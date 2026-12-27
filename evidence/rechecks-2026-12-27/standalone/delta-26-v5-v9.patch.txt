@@ -1,0 +1,393 @@
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -2,12 +2,14 @@
+ # Last line: yes
+ # Done: Fail when any selected suite lacks a complete set of successful results.
+ 
++import inspect
+ import re
+ import subprocess
+ import traceback
+ import unittest
+-import warnings
++from contextlib import ExitStack
+ from dataclasses import dataclass
++from functools import wraps
+ 
+ 
+ @dataclass
+@@ -41,9 +43,48 @@
+     return bool(suites) and all(c and c.passed and not c.failed and not c.unrun for c in suites.values())
+ 
+ 
++def require_none(value):
++    if value is not None:
++        if inspect.iscoroutine(value):
++            value.close()
++        raise TypeError("Test returned a value. Mend: Run its body and assertions before returning None.")
++
++
++def check_method(test, restore):
++    # Check what the method returns, even behind decorators or a warning
++    # filter. Bind only on this instance and restore its previous attribute.
++    if not isinstance(test, unittest.TestCase):
++        return
++    name = "_testFunc" if isinstance(test, unittest.FunctionTestCase) else test._testMethodName
++    method = getattr(test, name)
++
++    @wraps(method)
++    def checked(*args, **kwargs):
++        require_none(method(*args, **kwargs))
++
++    @wraps(method)
++    async def awaited(*args, **kwargs):
++        require_none(await method(*args, **kwargs))
++
++    attrs = vars(test)
++    if name in attrs:
++        restore.callback(attrs.__setitem__, name, attrs[name])
++    else:
++        restore.callback(attrs.pop, name, None)
++    asynchronous = inspect.iscoroutinefunction(method) and isinstance(test, unittest.IsolatedAsyncioTestCase)
++    bound = awaited if asynchronous else checked
++    attrs[name] = bound
++    # A slot or descriptor can take precedence over the instance dictionary.
++    return getattr(test, name) is bound
++
++
+ class Cases(unittest.TextTestResult):
+     passed = 0
+     failed = 0
++
++    def __init__(self, *args):
++        super().__init__(*args)
++        self.restore = ExitStack()
+ 
+     def problems(self):
+         return len(self.failures) + len(self.errors) + len(self.expectedFailures) + len(self.unexpectedSuccesses)
+@@ -51,15 +92,23 @@
+     def startTest(self, test):
+         super().startTest(test)
+         self.before = self.problems()
++        self.finished = self.passed + len(self.skipped)
++        self.guarded = check_method(test, self.restore)
+ 
+     def stopTest(self, test):
++        self.restore.close()
+         # Multiple subtests and cleanups can fail in one invocation. Fixture
+         # errors happen outside these callbacks and still fail the suite.
+-        if self.problems() > self.before:
++        # An interrupted method can stop without any outcome callback.
++        if self.problems() > self.before or self.finished == self.passed + len(self.skipped):
+             self.failed += 1
+         super().stopTest(test)
+ 
+     def addSuccess(self, test):
++        if self.guarded is False:
++            error = TypeError("Cannot verify the test return. Mend: Use an ordinary unittest method.")
++            self.addError(test, (TypeError, error, None))
++            return
+         super().addSuccess(test)
+         self.passed += 1
+ 
+@@ -69,14 +118,11 @@
+         self.stream.writeln(f"\nnot run: {fixture}{test} ({reason})")
+ 
+ 
+-def python_cases(suite, stream=None):
++def python_cases(suite, stream=None, *, suites=None):
+     selected = suite.countTestCases()
+     result = Cases(unittest.TextTestRunner(stream=stream).stream, True, 0)
+     try:
+-        with warnings.catch_warnings():
+-            # unittest.case warns on a non-None test return, including
+-            # a generator or coroutine whose body it never executed.
+-            warnings.filterwarnings("error", category=DeprecationWarning, module=r"unittest\.case$")
++        with result.restore:
+             suite.run(result)
+     except (Exception, SystemExit):
+         traceback.print_exc(file=result.stream)
+@@ -85,9 +131,13 @@
+     else:
+         # A teardown can skip even after every method passed.
+         ok = result.wasSuccessful() and not result.skipped and result.passed == selected
++    finally:
++        counts = Counts(result.passed, result.failed, selected - result.passed - result.failed)
++        if suites is not None:
++            suites["Python"] = counts
+     result.printErrors()
+     result.printErrorList("EXPECTED FAILURE", result.expectedFailures)
+-    return Counts(result.passed, result.failed, selected - result.passed - result.failed), ok
++    return counts, ok
+ 
+ 
+ def observer_cases():
+@@ -105,8 +155,9 @@
+ 
+ def native(suites):
+     suites["tests/observer.c"], c_ok = observer_cases()
++    suites["Python"] = None
+     try:
+-        suites["Python"], ok = python_cases(unittest.defaultTestLoader.discover("tests"))
++        _, ok = python_cases(unittest.defaultTestLoader.discover("tests"), suites=suites)
+     except (Exception, SystemExit):
+         # Discovery can exit before there is a suite to count.
+         traceback.print_exc()
+@@ -117,5 +168,8 @@
+ 
+ if __name__ == "__main__":
+     results = {}
+-    success = native(results)
+-    raise SystemExit(not (report(results) and success))
++    try:
++        success = native(results)
++    finally:
++        complete = report(results)
++    raise SystemExit(not (complete and success))
+--- a/tools/live.py
++++ b/tools/live.py
+@@ -7,6 +7,7 @@
+ import io
+ import re
+ import subprocess
++import sys
+ import tarfile
+ from concurrent.futures import ThreadPoolExecutor
+ from pathlib import Path
+@@ -102,7 +103,7 @@
+ 
+ 
+ def progress(counts, events):
+-    if not re.fullmatch(rb"(?:>\+)*>?", events) or events.count(b">") > counts.unrun:
++    if not events or not re.fullmatch(rb"(?:>\+)*>?", events) or events.count(b">") > counts.unrun:
+         raise InvalidProgress("Invalid trial progress. Mend: Check the markers in tests/live.cpp.")
+     counts.passed = events.count(b"+")
+     counts.failed = int(events.endswith(b">"))
+@@ -125,18 +126,26 @@
+                 (work / name).write_bytes(archive.read(name))
+         sources(work)
+         compile_test(work)
++        # A launch error leaves all trials unrun. After launch we need the
++        # child's progress even when it failed or the driver was interrupted.
+         try:
+             subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()], cwd=work, check=True)
+-        finally:
+-            events = work / "progress"
++        except (subprocess.CalledProcessError, KeyboardInterrupt) as failure:
+             try:
+-                data = events.read_bytes()
+-            except FileNotFoundError:
+-                pass  # The process may fail before entering the first trial.
+-            except OSError as error:
+-                raise InvalidProgress("Unreadable trial progress. Mend: Check the build directory.") from error
+-            else:
+-                progress(counts, data)
++                read_progress(counts, work)
++            except InvalidProgress as error:
++                raise error from failure
++            raise
++        read_progress(counts, work)
++
++
++def read_progress(counts, work):
++    try:
++        with (work / "progress").open("rb") as markers:
++            data = markers.read(2 * counts.unrun + 1)
++    except OSError as error:
++        raise InvalidProgress("Unreadable trial progress. Mend: Check the build directory.") from error
++    progress(counts, data)
+ 
+ 
+ def main():
+@@ -151,17 +160,27 @@
+         inputs(prepare=True)
+         return
+     suites = {}
+-    ok = not args.with_native or results.native(suites)
+-    suites["tests/live.cpp"] = None
++    selection_error = None
+     try:
+-        suites["tests/live.cpp"] = counts = results.Counts(unrun=selected())
++        counts = results.Counts(unrun=selected())
++    except SystemExit as error:
++        selection_error = error
++        counts = None
++    try:
++        ok = not args.with_native or results.native(suites)
++        if selection_error is not None:
++            raise selection_error
+         if args.unprepared:
+             raise SystemExit("not run: packaged hooks need successful preparation. Mend: See docs/live.md.")
+         run(counts)
+-    except InvalidProgress:
+-        suites["tests/live.cpp"] = None
++    except InvalidProgress as error:
++        counts = None
++        if isinstance(error.__cause__, (subprocess.CalledProcessError, KeyboardInterrupt)):
++            print(error, file=sys.stderr)
++            raise error.__cause__ from None
+         raise
+     finally:
++        suites["tests/live.cpp"] = counts
+         complete = results.report(suites)
+     if not complete or not ok:
+         raise SystemExit("Incomplete checks. Mend: Inspect the failures and rerun all selected cases.")
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -1,11 +1,14 @@
+ """#18: failures and incomplete checks must never count as passes."""
+ 
++import hashlib
+ import unittest
++import warnings
+ from contextlib import redirect_stderr, redirect_stdout
+ from io import StringIO
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+ from unittest.mock import patch
++from zipfile import ZipFile
+ 
+ from tools import live
+ from tools.live import results
+@@ -62,6 +65,75 @@
+         suite = unittest.TestSuite([Example("test_pairs")])
+         self.assertEqual(results.python_cases(suite, output), (results.Counts(failed=1), False))
+         self.assertIn("test_pairs", output.getvalue())
++
++    def test_wrapped_runner_cannot_credit_a_generator(self):
++        class Example(unittest.TestCase):
++            def run(self, result=None):
++                return super().run(result)
++
++            def test_pairs(self):
++                yield self.fail, "never executed"
++
++        class ReturnsGenerator(Example):
++            def test_pairs(self):
++                return super().test_pairs()
++
++        class Quiet(Example):
++            def setUp(self):
++                warnings.simplefilter("ignore", DeprecationWarning)
++
++        class QuietAdapter(Quiet):
++            def test_pairs(self):
++                return super().test_pairs()
++
++        for case in (Example, ReturnsGenerator, Quiet, QuietAdapter):
++            with self.subTest(case=case), warnings.catch_warnings():
++                test = case("test_pairs")
++                suite = unittest.TestSuite([test])
++                output = StringIO()
++                self.assertEqual(results.python_cases(suite, output), (results.Counts(failed=1), False))
++                self.assertIn("test_pairs", output.getvalue())
++                self.assertNotIn("test_pairs", vars(test))
++
++    def test_reused_instance_restores_method_after_success_and_interrupt(self):
++        calls = []
++
++        def run():
++            calls.append(1)
++            if len(calls) == 2:
++                raise KeyboardInterrupt
++
++        class Example(unittest.TestCase):
++            def runTest(self):
++                self.fail("instance override was lost")
++
++        case = Example()
++        case.runTest = run
++        suite = unittest.TestSuite([case, case])
++        with self.assertRaises(KeyboardInterrupt):
++            results.python_cases(suite, StringIO())
++        self.assertIs(case.runTest, run)
++        self.assertEqual(calls, [1, 1])
++
++    def test_slot_cannot_silently_bypass_return_check(self):
++        class Slotted(unittest.TestCase):
++            __slots__ = ("runTest",)
++
++            def __init__(self):
++                super().__init__()
++                self.runTest = self.pairs
++
++            def pairs(self):
++                yield self.fail, "never executed"
++
++        case = Slotted()
++        output = StringIO()
++        with warnings.catch_warnings():
++            warnings.simplefilter("ignore", DeprecationWarning)
++            outcome = results.python_cases(unittest.TestSuite([case]), output)
++        self.assertEqual(outcome, (results.Counts(failed=1), False))
++        self.assertIn("Cannot verify", output.getvalue())
++        self.assertNotIn("runTest", vars(case))
+ 
+     def test_failure_with_test_case_data(self):
+         class Example(unittest.TestCase):
+@@ -156,6 +228,65 @@
+         self.assertIn("tests/live.cpp: totals unavailable.", output.getvalue())
+         self.assertIn("Overall: totals unavailable.", output.getvalue())
+ 
++    def test_launched_child_needs_evidence_and_a_clean_exit(self):
++        with TemporaryDirectory(dir="build") as tmp:
++            package = Path(tmp) / live.NAME
++            with ZipFile(package, "w") as archive:
++                for name in ("mod_binary.bin", "mod_syms.bin"):
++                    archive.writestr(name, b"fixture")
++            receipt = f"{hashlib.sha256(package.read_bytes()).hexdigest()}  {package}"
++            child_error = live.subprocess.CalledProcessError
++            for status, data, error, expected in (
++                (None, None, OSError, "0 passed, 0 failed, 4 not run"),
++                (0, None, SystemExit, "totals unavailable."),
++                (0, b"", SystemExit, "totals unavailable."),
++                (23, b">+?", child_error, "totals unavailable."),
++                (0, b">+>+>", SystemExit, "2 passed, 1 failed, 1 not run"),
++                (23, b">+>+>+>+", child_error, "4 passed, 0 failed, 0 not run"),
++            ):
++                def child(command, *, cwd, check):
++                    self.assertTrue(check)
++                    if status is None:
++                        raise FileNotFoundError
++                    if data is not None:
++                        (cwd / "progress").write_bytes(data)
++                    if status:
++                        raise child_error(status, command)
++
++                with self.subTest(status=status, data=data), patch.object(live, "BUILD", Path(tmp)), \
++                        patch.object(live, "inputs"), patch.object(live, "sources"), patch.object(live, "compile_test"), \
++                        patch.object(live, "selected", return_value=4), patch.object(live.subprocess, "run", child), \
++                        patch.object(live.subprocess, "check_output", return_value=receipt), \
++                        patch("sys.argv", ["tools.live"]), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
++                    with self.assertRaises(error) as failure:
++                        live.main()
++                    self.assertIn("tests/live.cpp: " + expected, out.getvalue())
++                    self.assertIn("Overall: " + expected, out.getvalue())
++                    if status:
++                        self.assertEqual(getattr(failure.exception, "returncode", None), status)
++                    if data == b">+?":
++                        self.assertIn("Invalid trial progress", err.getvalue())
++
++    def test_interrupt_reports_known_cases_and_stops_before_launch(self):
++        class Example(unittest.TestCase):
++            def test_ok(self):
++                pass
++
++            def test_stop(self):
++                raise KeyboardInterrupt
++
++        suite = unittest.TestSuite([Example("test_ok"), Example("test_stop"), Example("test_ok")])
++        with patch.object(results, "observer_cases", return_value=(results.Counts(3), True)), \
++                patch.object(unittest.defaultTestLoader, "discover", return_value=suite), \
++                patch.object(live, "selected", return_value=2), patch.object(live, "run") as launch, \
++                patch("sys.argv", ["tools.live", "--with-native"]), redirect_stdout(StringIO()) as out:
++            with self.assertRaises(KeyboardInterrupt):
++                live.main()
++        launch.assert_not_called()
++        self.assertIn("tests/observer.c: 3 passed, 0 failed, 0 not run", out.getvalue())
++        self.assertIn("Python: 1 passed, 1 failed, 1 not run", out.getvalue())
++        self.assertIn("Overall: 4 passed, 1 failed, 3 not run", out.getvalue())
++
+     def test_interrupted_and_invalid_trials(self):
+         counts = results.Counts(unrun=4)
+         live.progress(counts, b">+>")

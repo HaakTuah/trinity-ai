@@ -1,0 +1,143 @@
+"""Probe saved tags in disposable copies. Run manually from a clean Linux checkout.
+PROFILE is an experimental build assumption, never a version read from the game.
+The original fixture is immutable. An expected legacy assertion conflict is counted.
+"""
+if __name__ != "__main__":
+    raise ImportError("standalone replay")
+import ctypes as c, errno, os, socket
+sc = c.CDLL("libseccomp.so.2")
+sc.seccomp_init.restype = c.c_void_p
+ctx = c.c_void_p(sc.seccomp_init(0x7fff0000))
+if not ctx: raise RuntimeError('network guard unavailable')
+for name in (b'socket', b'connect', b'sendto', b'sendmsg', b'sendmmsg', b'io_uring_setup'):
+    nr = sc.seccomp_syscall_resolve_name(name)
+    if nr < 0 or sc.seccomp_rule_add(ctx, 0x50000 | errno.EPERM, nr, 0) != 0: raise RuntimeError('network guard setup')
+if sc.seccomp_load(ctx) != 0: raise RuntimeError('network guard inactive')
+sc.seccomp_release(ctx)
+try: socket.socket()
+except PermissionError: pass
+else: raise RuntimeError('network guard check')
+
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import run
+import shutil, sys
+
+src = Path("src","observer.c")
+fixture = Path("tests","observer.c")
+def require(ok):
+    if not ok: raise RuntimeError("unexpected probe result")
+require(sha256(src.read_bytes()).hexdigest() == "a296c68f0bdaa304196621678fa14a4d523d22b73bdcbd197ee27cafbe108875")
+require(sha256(fixture.read_bytes()).hexdigest() == "ffc337aeb41a08d90dd086390ab96b63facab6d39007263b27fa5eec16b7db21")
+
+require(sys.argv[1:] in ([], ["--sanitize"]))
+flags = ["-O2"]
+if sys.argv[1:]:
+    # LeakSanitizer requires tracing support missing here.
+    flags = ["-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
+original = src.read_text()
+profile = original.replace("int seat, turn,", "int tag, seat, turn,").replace(
+    " || (unsigned char)GwSystem[BOARD_TAG] != 0x80",
+    """) return 0;
+    t->tag = (unsigned char)GwSystem[BOARD_TAG];
+    if (t->tag != 0x80 && !((PROFILE == 11 || PROFILE == 12) && t->tag == 0xc0)""")
+stable = profile.replace("now.seat ==", "now.tag == start->tag && now.seat ==")
+probe = r'''#define main fixture_main
+#include "observer.c"
+#undef main
+
+int main(int argc, char **argv) {
+    if (argc > 1) return fixture_main();
+    (void)argv;
+    int hits[256] = {0}, cases = 0;
+    for (int board = 0; board < 256; ++board)
+    for (int tag = 0; tag < 256; ++tag)
+    for (int cpu = 0; cpu <= 1; ++cpu)
+    for (int seat = 0; seat < 4; ++seat)
+    for (int pick = 0; pick <= 1; ++pick) {
+        setup();
+        if (seat != 1) memcpy(players[seat], players[1], sizeof players[1]);
+        system_bytes[1] = (signed char)board;
+        system_bytes[0x4f] = (signed char)tag;
+        system_bytes[0xf] = (signed char)seat;
+        players[seat][4] = (signed char)(4 + cpu);
+        selection = pick;
+        cycle();
+        int expected = cpu && !board && (tag == 128 || (NEW && tag == 192));
+        if (reads != expected || writes != expected) return 2;
+        if (writes) {
+            char line[100];
+            snprintf(line, sizeof line,
+                "[trinity-ai] Chilly Waters turn=003 P%d CPU arrow=%d from=001/002 next=008/009\n",
+                seat + 1, pick + 1);
+            if (kind != 1 || bytes != strlen(line) || memcmp(output, line, bytes)) return 3;
+        }
+        hits[tag] += writes;
+        ++cases;
+    }
+    void (*hooks[])(void) = {branch_start, arrow_added, arrow_added, arrow_selected, branch_end};
+    const int tags[] = {128,192,129,193,0,64};
+    int mixed = 0, leaks = 0, paths = 0;
+    for (int i = 0; i < 7776; ++i) {
+        setup();
+        system_bytes[0x4c] = -128; /* kept own options in the newer profile */
+        int live = 1, expected_reads = 0, n = i, first = tags[i%6], host = 1, changed = 0;
+        for (int j = 0; j < 5; ++j) {
+            int tag = tags[n%6];
+            n /= 6;
+            changed |= tag != first;
+            host &= tag == 128 || tag == 192;
+            live &= tag == 128 || (NEW && tag == 192);
+            if (STRICT && changed) live = 0;
+            system_bytes[0x4f] = (signed char)tag;
+            hooks[j]();
+            if (j == 3) expected_reads = live;
+            if (reads != expected_reads || writes != (j == 4 && live)) return 4;
+        }
+        if (host && changed) {
+            ++mixed;
+            leaks += writes;
+        }
+        ++paths;
+    }
+    printf("%d %d %d %d %d %d\n", cases, hits[128], hits[192], paths, mixed, leaks);
+    return 0;
+}
+'''
+
+with TemporaryDirectory(dir="build") as td:
+    root = Path(td).resolve()
+    env = {"PATH":os.defpath, "TMPDIR":str(root)}
+    if sys.argv[1:]: env["ASAN_OPTIONS"] = "detect_leaks=0"
+    def child(*args, status=0):
+        result = run(args, cwd=root, env=env,
+                     capture_output=True, timeout=30)
+        require(result.returncode == status)
+        return (result.stdout + result.stderr).decode()
+    for path in [src, fixture, Path("Makefile"), Path("checks","licences-audit.json"),
+                 *(Path("tests",f"test_{f}.py") for f in ("party_trial","setup","verify")),
+                 *(Path("tools",f"{f}.py") for f in ("party_trial","setup","verify"))]:
+        (root/path).parent.mkdir(exist_ok=True)
+        shutil.copy(path,root/path)
+    baseline = child("make","-s","test")
+    require("388 passed, 0 failed, 0 not run" in baseline and
+            "Ran 10 tests" in baseline and baseline.endswith("OK\n"))
+    print("offline make test passed C=388 Python=10")
+    (root/"probe.c").write_text(probe)
+    print("profile stable_cases hits80 hitsC0 sequences host_mixed mixed_emits legacy_pass legacy_fail")
+    for label, code, version in [("stock",original,4), ("default",stable,0), ("v4",stable,4),
+                                 ("v11",stable,11), ("v12",stable,12), ("no_equality",profile,12)]:
+        (root/src).write_text(code)
+        new = int(version in (11,12))
+        strict = int(code != profile)
+        child("cc","-std=c11","-Wall","-Wextra","-Werror","-pedantic",*flags,
+              "-Itests",f"-DPROFILE={version}",f"-DNEW={new}",f"-DSTRICT={strict}",
+              "probe.c","-o","probe")
+        counts = list(map(int,child("./probe").split()))
+        require(counts == [1048576, 8, 8*new, 7776, 30, 30*(1-strict)])
+        suite = child("./probe","suite",status=new)
+        require(f"{388-new} passed, {new} failed, 0 not run" in suite)
+        require(suite.count(":138 failed !reads && !writes") == new)
+        print(label,*counts,388-new,new)
+    require((root/fixture).read_bytes() == fixture.read_bytes())

@@ -1,0 +1,54 @@
+"""Discover one synthetic case per process, checking invocation counts and CLI status."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SHARED="""import unittest, warnings
+class Wrapped(unittest.TestCase):
+    def run(self, result=None):
+        return super().run(result)
+"""
+QUIET="""    def setUp(self):
+        warnings.simplefilter("ignore", DeprecationWarning)
+"""
+YIELD="""    def test_pairs(self):
+        yield self.fail, "unreached"
+"""
+CASES = {
+    "wrapped": (SHARED + YIELD, False),
+    "quiet": (SHARED + QUIET + YIELD, False),
+    "returned": (SHARED + "    def test_pairs(self): return (i for i in (1,2))\n", False),
+    "async-generator": (SHARED + QUIET + "    async def test_pairs(self): yield 1\n", False),
+    "quiet-coroutine": (SHARED + QUIET + "    async def test_pairs(self): self.fail('unreached')\n", False),
+    "function-test": ("""import unittest
+def pair(): yield 1
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite([unittest.FunctionTestCase(pair)])
+""",False),
+    "awaited": ("""import unittest
+class Example(unittest.IsolatedAsyncioTestCase):
+    async def test_a(self): self.assertEqual(1,1)
+""",True),
+    "regular": (SHARED + "    def test_pairs(self): self.assertEqual(list(i for i in (1,2)), [1,2])\n", True),
+    "unrelated-warning": (SHARED + "    def test_pairs(self): warnings.warn('ordinary',DeprecationWarning)\n",True),
+}
+def main():
+    tree = Path(sys.argv[1])
+    with tempfile.TemporaryDirectory(dir="build") as scratch:
+        root=Path(scratch)
+        for f in ("Makefile","src/observer.c","tests/observer.c","tests/turns.inc","tools/results.py"):
+            (root/f).parent.mkdir(exist_ok=True)
+            shutil.copyfile(tree/f,root/f)
+        for name,(source, valid) in CASES.items():
+            (root/"tests/test_method.py").write_text(source)
+            p=subprocess.run([sys.executable,"-B","-m","tools.results"],cwd=root,capture_output=True,text=True,timeout=15)
+            summary = [s for s in p.stdout.splitlines() if s.startswith("Python: ")]
+            assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in p.stdout
+            print(sys.version.split()[0],tree.name,name,p.returncode,*summary,flush=True)
+            if "--check" in sys.argv:
+                assert p.returncode == int(not valid), name
+                assert summary == [f"Python: {int(valid)} passed, {int(not valid)} failed, 0 not run"], name
+if __name__=="__main__":
+    main()

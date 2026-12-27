@@ -1,0 +1,53 @@
+"""Compare two #26 snapshots and apply just that change to paired v7."""
+from pathlib import Path
+import difflib, hashlib, shutil, subprocess as sp, sys, tempfile
+
+head = 'fe04a9a4dcea7472159353ccff6d298c3c0b5aed'
+files = ('tools/results.py', 'tools/live.py', 'tests/test_results.py')
+old, new = Path('build/trial'), Path('build/paired')
+def verify(p, digest):
+    assert hashlib.sha256(p.read_bytes()).hexdigest() == digest, p.name
+def apply(folder, delta):
+    sp.run(['patch','--batch','-F0','-s','-p1','--no-backup-if-mismatch'],input=delta,cwd=folder,check=True)
+def materialize(folder, path, digest):
+    verify(path, digest)
+    for f in files:
+        (folder/f).parent.mkdir(parents=True,exist_ok=True)
+        (folder/f).write_bytes(sp.check_output(['git','show',head+':'+f]))
+    apply(folder,path.read_bytes())
+def diff(a,b):
+    return ''.join(line for f in files for line in difflib.unified_diff(
+        (a/f).read_text().splitlines(True),(b/f).read_text().splitlines(True),
+        fromfile='a/'+f,tofile='b/'+f)).encode()
+def sources(folder):
+    return {f.relative_to(folder): f.read_bytes() for f in folder.rglob('*')
+            if f.is_file() and f.relative_to(folder).parts[0]!='build'}
+
+paired, v7, v9 = map(Path,sys.argv[1:])
+verify(paired,'dcc0ee5b1487a19e5c96f4c724d3925eb008d432b02939eebc1bc5e2a8856299')
+apply(old,paired.read_bytes())
+for f, h in zip(files,(
+    '09f909fc84150db9a1feb8e85cb7687671b2ba99cb7c604138f61c36f12423de',
+    'd87464e4059957951e0a08e68668fa09d9207a086d9f3ae5919a995580aa6e2e',
+    'bf368c47740b53e424ab7bfaca8d76a39039b125992af28da33509226cb016ad')):
+    verify(old/f,h)
+sp.run(['make','test'],cwd=old,check=True)
+with tempfile.TemporaryDirectory(dir='build/tmp') as tmp:
+    a,b,c = (Path(tmp)/s for s in ['seven','nine','replay'])
+    materialize(a,v7,'e2a395cb6499b5569fb7f2af61d92311e29ff5635a131d9eb31464c674be37d5')
+    materialize(b,v9,'3be1e25826275e323fe3bdb6215ceee352bcb5681a0d98991e5bdb4c61bde778')
+    assert (a/files[1]).read_bytes()==(b/files[1]).read_bytes()
+    shutil.copytree(old,new)
+    apply(new,diff(a,b))
+    assert (new/files[0]).read_bytes()==(b/files[0]).read_bytes()
+    assert diff(a,b)==diff(old,new)
+    before,after = sources(old), sources(new)
+    assert before.keys()==after.keys()
+    assert {str(f) for f in after if before[f]!=after[f]}=={files[0],files[2]}
+    supplement = Path('build/paired-v7-v9.patch')
+    supplement.write_bytes(diff(old,new))
+    shutil.copytree(old,c,ignore=shutil.ignore_patterns('build'))
+    apply(c,supplement.read_bytes())
+    assert sources(c)==after
+    print('Exact standalone delta. Paired replay matched',len(after),'files',flush=True)
+sp.run(['make','test'],cwd=new,check=True)

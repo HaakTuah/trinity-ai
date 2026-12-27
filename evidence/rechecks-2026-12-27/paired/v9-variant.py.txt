@@ -1,0 +1,31 @@
+"""#16 combined scratch v9. Check and apply the #26 type supplement alone."""
+import hashlib, shutil, subprocess as sp, sys
+from pathlib import Path
+
+patch = Path(sys.argv[1])
+data = patch.read_bytes()
+assert hashlib.sha256(data).hexdigest() == "0d3ba04bccfc94ec2424ea9a9d6562543ec46e8d863c077c324a727d6b3e58fe"
+root=Path("build")
+base=root/"paired"
+outer=root/"types"/"build"
+target=outer/"paired"
+(outer/"tmp").mkdir(parents=True)
+for name in ("methods.py","clean.py"):
+    shutil.copyfile(root/name,outer/name)
+shutil.copytree(root/"trial",outer/"trial",ignore=shutil.ignore_patterns("build"))
+shutil.copytree(base,target,ignore=shutil.ignore_patterns("*.o","*.elf","*.nrm","test_observer"))
+def source(d):
+    return {str(p.relative_to(d)):p.read_bytes() for p in d.rglob("*") if p.is_file()
+            and p.relative_to(d).parts[0]!="build"}
+before=source(base)
+assert before==source(target)
+cmd=["patch","--batch","--forward","--verbose","-p1","-F0"]
+for args in (["--dry-run"],[]):
+    result=sp.run(cmd+args,cwd=target,input=data,capture_output=True,check=True)
+    out=result.stdout.decode()
+    assert "offset" not in out and "fuzz" not in out and out.count("succeeded at")==3
+    print(*[line for line in out.splitlines() if "succeeded at" in line],sep="\n",flush=True)
+after=source(target)
+assert before.keys()==after.keys()
+assert {p for p in before if before[p]!=after[p]}=={"tools/results.py","tests/test_results.py"}
+sp.run(["make","test"],cwd=target,check=True)

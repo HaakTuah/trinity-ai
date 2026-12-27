@@ -1,0 +1,25 @@
+"""Stage the nine pinned inputs and compile RecompModTool without a download path."""
+from pathlib import Path
+import shutil
+import sys
+
+sys.path.insert(0, str(Path.cwd()))
+from tools import live, setup
+
+source = Path(sys.argv[1])
+live.CACHE.mkdir(parents=True, exist_ok=False)
+files = [*setup.TABLES, *(name.split("/")[1]+".tar.gz" for name in setup.SOURCES | live.EXTRA), "N64Recomp.patch"]
+for name in files:
+    entry = source / name
+    if entry.is_symlink() or not entry.is_file():
+        raise SystemExit(f"Missing regular cache input {name}")
+    shutil.copyfile(entry, live.CACHE / name)
+
+live.inputs()
+print("Pinned offline inputs verified",len(files),flush=True)
+
+def offline_only(url, path, size, digest):
+    setup.check(path, size, digest)
+
+setup.fetch = offline_only
+setup.setup()

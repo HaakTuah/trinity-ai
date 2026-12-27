@@ -1,0 +1,130 @@
+"""Reproduce one foreground SIGINT, confined to a newly created two-process Linux session."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+if sys.platform != "linux" or os.geteuid() == 0 or not __debug__:
+    raise SystemExit("Use unprivileged Linux with assertions enabled.")
+if len(sys.argv) != 2:
+    raise SystemExit("Run from the checkout root with one disposable #26 source tree.")
+source = Path(sys.argv[1])
+
+# No signal is sent until both the driver and the child verify a private session.
+CHILD = r'''#!/usr/bin/env python3
+import os, signal
+from pathlib import Path
+leader = int(os.environ["SESSION_LEADER"])
+if leader < 2 or not (leader == os.getsid(0) == os.getpgrp() == os.getppid()):
+    raise SystemExit("Unexpected session")
+mode = os.environ["RESPONSE"]
+if mode == "signal":
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+elif mode == "exit23":
+    signal.signal(signal.SIGINT, lambda *_: os._exit(23))
+data = os.environ["MARKERS"]
+if data != "none":
+    Path("progress").write_bytes(data.encode("ascii"))
+if mode == "control":
+    raise SystemExit(23)
+if mode not in ("signal", "exit23") or os.getppid() != leader:
+    raise SystemExit("Unexpected parent or mode")
+os.killpg(leader, signal.SIGINT)
+raise SystemExit(99)
+'''
+
+DRIVER = r'''
+from tools import live
+from pathlib import Path
+from zipfile import ZipFile
+import hashlib, os, subprocess
+leader = os.getpid()
+if (leader < 2 or leader != os.getpgrp() or leader != os.getsid(0)
+        or os.getppid() != int(os.environ["SUPERVISOR"])):
+    raise SystemExit("No dedicated session")
+os.environ["SESSION_LEADER"] = str(leader)
+def package(command, **options):
+    assert command == ["make", "--no-print-directory", "package"]
+    path = live.BUILD / live.NAME
+    with ZipFile(path, "w") as archive:
+        for name in ("mod_binary.bin", "mod_syms.bin"):
+            archive.writestr(name, b"test")
+    return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}"
+def prepare(work):
+    # Native checks have finished, so no other child may remain.
+    try:
+        os.waitpid(-1, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    else:
+        raise SystemExit("Unexpected child")
+    child = work / "live"
+    child.write_bytes(Path("mock_child.py").read_bytes())
+    child.chmod(0o700)
+class Observer(subprocess.Popen):
+    def __exit__(self, *args):
+        try:
+            return super().__exit__(*args)
+        finally:
+            if self.args[0] == "./live":
+                print("harness-child", self.wait(timeout=2), flush=True)
+original = live.results.native
+def checked(suites):
+    live.results.native = original
+    ok = original(suites)
+    live.inputs = lambda: None
+    live.sources = lambda work: None
+    live.compile_test = prepare
+    live.subprocess.check_output = package
+    live.subprocess.Popen = Observer
+    return ok
+live.results.native = checked
+live.main()
+'''
+
+rows = [
+    ("control", "partial", ">+"*18+">", (18,1,17)),
+    ("signal", "partial", ">+"*18+">", (18,1,17)),
+    ("exit23", "partial", ">+"*18+">", (18,1,17)),
+    ("exit23", "missing", "none", None),
+    ("exit23", "empty", "", None),
+    ("exit23", "invalid", ">+?", None),
+    ("exit23", "complete", ">+"*36, (36,0,0)),
+]
+def fmt(counts):
+    p,f,u = counts
+    return f"{p} passed, {f} failed, {u} not run"
+
+for mode, case, data, expected in rows:
+    with TemporaryDirectory(dir="build") as scratch:
+        root = Path(scratch)
+        for folder in ("tools", "tests", "src"):
+            shutil.copytree(source/folder, root/folder)
+        shutil.copyfile(source/"Makefile", root/"Makefile")
+        (root/"mock_child.py").write_text(CHILD)
+        (root/"build").mkdir()
+        env = dict(PATH=str(Path(sys.executable).parent)+":/usr/bin:/bin",
+                   HOME=str(root.resolve()), TMPDIR=str(root.resolve()),
+                   SUPERVISOR=str(os.getpid()), RESPONSE=mode, MARKERS=data)
+        result = subprocess.run([sys.executable, "-BS", "-c", DRIVER, "--with-native"],
+                                cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                                timeout=15, text=True, capture_output=True)
+        output = result.stdout.splitlines()
+        child = -2 if mode == "signal" else 23
+        assert output.count(f"harness-child {child}") == 1, (case, "child")
+        assert result.returncode == (1 if mode == "control" else -2), (case, "driver")
+        assert output.count("tests/observer.c: " + fmt((388,0,0))) == 1, case
+        assert output.count("Python: " + fmt((26,0,0))) == 1, [case, *(v for v in output if v.startswith("Python: "))]
+        if expected:
+            assert output.count("tests/live.cpp: "+fmt(expected)) == 1, case
+            assert output.count("Overall: "+fmt((414+expected[0],*expected[1:]))) == 1, case
+        else:
+            assert sum(s.startswith("tests/live.cpp: totals unavailable.") for s in output) == 1, case
+            assert output.count("Overall (known counts only): "+fmt((414,0,0))) == 1, case
+            assert "trial progress" in result.stderr, case
+        visible = "status 23" in result.stderr
+        interrupt = "KeyboardInterrupt" in result.stderr
+        print(sys.version.split()[0], mode, case, "child", child, "driver", result.returncode,
+              "trial", expected, "status23", int(visible), "interrupt", int(interrupt), flush=True)

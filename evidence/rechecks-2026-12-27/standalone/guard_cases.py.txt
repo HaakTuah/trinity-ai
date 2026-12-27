@@ -1,0 +1,116 @@
+"""Check temporary method binding, metadata, exceptions, adapters and signal recovery."""
+from pathlib import Path
+import subprocess
+import sys
+
+BODY = r'''
+import asyncio, functools, inspect, unittest, warnings
+from io import StringIO
+from tools import results
+from tools.results import Counts
+
+def verify(test, expected, *, stop=False, copies=1):
+    initial = {k:v for k,v in vars(test).items() if k in (test._testMethodName, "_testFunc")}
+    before = list(warnings.filters)
+    sink=StringIO()
+    try:
+        result=results.python_cases(unittest.TestSuite([test]*copies), sink)
+    except KeyboardInterrupt:
+        assert stop
+    else:
+        assert not stop and result==expected, (test,result,expected)
+    assert list(warnings.filters)==before, test
+    for name in (test._testMethodName,"_testFunc"):
+        if name in initial: assert vars(test)[name] is initial[name]
+        else: assert name not in vars(test)
+    return sink.getvalue()
+
+def carry(fn):
+    @functools.wraps(fn)
+    def inner(self):
+        return fn(self)
+    return inner
+
+calls=[]
+class Standard(unittest.TestCase):
+    def run(self,result=None):
+        return super().run(result)
+    def setUp(self):
+        scoped=warnings.catch_warnings()
+        scoped.__enter__()
+        self.addCleanup(scoped.__exit__,None,None,None)
+        warnings.simplefilter("ignore",DeprecationWarning)
+    def source(self):
+        calls.append("source")
+        yield 1
+    def indirect(self):
+        return self.source()
+    @carry
+    def decorated(self):
+        calls.append("decorated")
+        yield 1
+    def exhausted(self):
+        self.assertEqual(list(self.source()),[1])
+    @unittest.skip("deliberate")
+    def skipped(self):
+        raise AssertionError
+    @unittest.expectedFailure
+    def expected(self):
+        self.fail("expected")
+    def subtests(self):
+        for i in range(3):
+            with self.subTest(i=i):
+                self.fail("three subtests")
+    def test_value(self):
+        return 1
+
+bad = (Counts(failed=1),False)
+verify(Standard("indirect"),bad)
+verify(Standard("decorated"),bad)
+assert not calls
+verify(Standard("exhausted"),(Counts(2),True),copies=2)
+assert calls==["source","source"]
+verify(Standard("skipped"),(Counts(unrun=1),False))
+assert "EXPECTED FAILURE" in verify(Standard("expected"),bad)
+verify(Standard("subtests"),bad)
+verify(Standard("test_value"),bad)
+def generator():
+    yield 2
+verify(unittest.FunctionTestCase(generator),bad)
+verify(unittest.FunctionTestCase(lambda:None),(Counts(1),True))
+class Controls(unittest.TestCase):
+    def ok(self): pass
+    def fail_body(self): self.fail("no")
+    def interrupt(self): raise KeyboardInterrupt
+    def exit(self): raise SystemExit(0)
+    async def mistaken(self): self.fail("not run")
+for method in ("ok","fail_body","interrupt","exit","mistaken"):
+    for instance in (False,True):
+        case=Controls(method)
+        if instance: setattr(case,method,getattr(case,method))
+        verify(case,(Counts(1),True) if method=="ok" else bad,stop=method=="interrupt")
+class Async(unittest.IsolatedAsyncioTestCase):
+    async def awaited(self):
+        await asyncio.sleep(0)
+        calls.append("awaited")
+    async def produced(self):
+        return generator()
+    async def wrong(self):
+        yield 1
+verify(Async("awaited"),(Counts(1),True))
+assert calls[-1]=="awaited"
+verify(Async("produced"),bad)
+verify(Async("wrong"),bad)
+class Teardown(unittest.TestCase):
+    def ok(self): pass
+    @classmethod
+    def tearDownClass(cls): raise SystemExit(0)
+verify(Teardown("ok"),(Counts(1),False))
+print("23 checks passed including restored attributes and async controls")
+'''
+r = subprocess.run([sys.executable,"-B","-c",BODY],cwd=Path(sys.argv[1]),capture_output=True,text=True,timeout=15)
+if r.returncode:
+    print(r.stderr.splitlines()[-1][:250])
+else:
+    print(sys.version.split()[0],r.stdout.strip(),"unexpected stderr",bool(r.stderr))
+raise SystemExit(r.returncode)

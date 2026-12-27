@@ -1,0 +1,36 @@
+"""#18. Send SIGINT in a discovered Python case after real C checks finish."""
+import shutil, subprocess as sp, sys, tempfile
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from clean import LIVE, setup
+
+trial = setup()
+with tempfile.TemporaryDirectory(dir="build/tmp") as tmp:
+    here = Path(tmp)/"scratch"
+    shutil.copytree(trial,here,ignore=shutil.ignore_patterns("build"))
+    (here/"build").mkdir()
+    c = here/"tests/observer.c"
+    token = "    return failed != 0;"
+    original = c.read_text()
+    assert original.count(token)==1
+    c.write_text(original.replace(token, '    fprintf(stderr,"proof-C %d %d\\n",passed,failed);\n'+token))
+    extra = here/"tests/test_zz_signal.py"
+    extra.write_text("""import signal, unittest
+class Stop(unittest.TestCase):
+    def test_last(self):
+        signal.raise_signal(signal.SIGINT)
+""")
+    for cmd in (["make","test"],LIVE):
+        got = sp.run(cmd,cwd=here,capture_output=True,text=True)
+        assert got.returncode != 0
+        assert 0 <= got.stderr.find("proof-C 388 0") < got.stderr.find("KeyboardInterrupt")
+        assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in got.stdout
+        assert "Python: 27 passed, 1 failed, 0 not run" in got.stdout
+        if cmd==LIVE:
+            assert got.returncode==-2
+            assert "tests/live.cpp: 0 passed, 0 failed, 72 not run" in got.stdout
+            assert "Overall: 415 passed, 1 failed, 72 not run" in got.stdout
+        else:
+            assert got.returncode==2
+            assert "Overall: 415 passed, 1 failed, 0 not run" in got.stdout
+        print(cmd[-1],got.returncode,"C completed, signal in Python, totals preserved")

@@ -1,0 +1,36 @@
+"""Missing, malformed or unreadable registry during a real CLI run."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+tree = Path(sys.argv[1])
+with tempfile.TemporaryDirectory(dir="build") as temp:
+    root = Path(temp) / "fixture"
+    shutil.copytree(tree,root,ignore=shutil.ignore_patterns("build"))
+    turns = root / "tests/turns.inc"
+    original = turns.read_bytes()
+    for name,data in [("valid",original),("missing",None),("bad-utf8",b"\xff"),("malformed",b"// bad\n{0}\n")]:
+        if data is None: turns.unlink()
+        else: turns.write_bytes(data)
+        for full in (True, False):
+            tests=sorted((root / 'tests').glob('test_*.py'))
+            if not full:
+                for test in tests: test.rename(test.with_suffix(".orig"))
+                (root / "tests/test_independent.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_independent(self): self.assertTrue(2 + 2 == 4)\n")
+            r=subprocess.run([sys.executable, "-B", "-m","tools.live","--with-native","--unprepared"],cwd=root,timeout=20,text=True,capture_output=True)
+            if not full:
+                (root / "tests/test_independent.py").unlink()
+                for test in tests: test.with_suffix(".orig").rename(test)
+            counts = [line.split(". Mend:")[0] for line in r.stdout.splitlines() if line.startswith(("tests/","Python:","Overall"))]
+            print("full" if full else "independent",name,"rc",r.returncode,counts,flush=True)
+            assert r.returncode == 1 and len(counts)==4
+            assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in counts, counts
+            if name == 'valid':
+                assert "tests/live.cpp: 0 passed, 0 failed, 36 not run" in counts and "packaged hooks" in r.stderr
+            else:
+                assert "tests/live.cpp: totals unavailable" in counts and "turn list" in r.stderr
+                assert "Overall (known counts only)" in counts[-1]
+            if not full:
+                assert "Python: 1 passed, 0 failed, 0 not run" in counts
+                assert "389 passed, 0 failed" in counts[-1]

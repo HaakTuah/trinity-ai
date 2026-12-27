@@ -1,0 +1,58 @@
+"""Compare a stopped synthetic child with a completed child that left the same number of markers."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+tree = Path(sys.argv[1])
+driver = '''from tools import live
+import hashlib
+from zipfile import ZipFile
+
+def package(*args, **kwargs):
+    path = live.BUILD / live.NAME
+    with ZipFile(path, "w") as archive:
+        for name in ("mod_binary.bin", "mod_syms.bin"):
+            archive.writestr(name, b"fixture")
+    return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}"
+
+def compile_test(work):
+    child = work / "live"
+    child.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+path = Path("progress")
+count = int(os.environ["COUNT"])
+size = int(os.environ["KEEP"])
+with path.open("wb") as stream:
+    for trial in range(count):
+        stream.write(b">+")
+        stream.flush()
+    if size > 2 * count:
+        stream.write(b">")
+    stream.truncate(size)
+print("completed", count, "bytes", path.stat().st_size, flush=True)
+""")
+    child.chmod(0o700)
+live.inputs = lambda: None
+live.sources = lambda work: None
+live.compile_test = compile_test
+live.subprocess.check_output = package
+live.main()
+'''
+with tempfile.TemporaryDirectory(dir='build') as tmp:
+    root = Path(tmp).resolve()
+    for name in ('tools/results.py', 'tools/live.py', 'tools/verify.py', 'tools/setup.py', 'tests/turns.inc'):
+        (root / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(tree / name, root / name)
+    (root / 'build').mkdir()
+    for count,size in ((36,72),(18,36),(36,36),(18,37),(36,37),(36,0)):
+        result = subprocess.run([sys.executable,'-BS','-c',driver], cwd=root, text=True,
+            env=dict(PATH='/usr/bin:/bin', HOME=str(root), TMPDIR=str(root), COUNT=str(count), KEEP=str(size)),
+            timeout=10, capture_output=True)
+        rows = [row.split('. Mend:')[0] for row in result.stdout.splitlines()
+                if row.startswith(('completed ', 'tests/live.cpp:', 'Overall'))]
+        if len(rows) != 3 or rows[0] != f"completed {count} bytes {size}":
+            raise SystemExit('Child evidence or suite row missing')
+        print(*rows, 'exit', result.returncode)

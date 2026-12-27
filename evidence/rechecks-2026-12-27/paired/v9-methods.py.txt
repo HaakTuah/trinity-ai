@@ -1,0 +1,34 @@
+"""#18. Compare direct generators and adapters through make test."""
+from pathlib import Path
+import shutil, subprocess as sp, tempfile
+
+base = """import unittest, warnings
+class Case(unittest.TestCase):
+    def body(self):
+        print("entered generator",flush=True)
+        yield self.fail, "unexecuted"
+"""
+quiet = """    def setUp(self):
+        self.enterContext(warnings.catch_warnings())
+        warnings.simplefilter("ignore", DeprecationWarning)
+"""
+for root, version, passed in (("trial",7,25),("paired",9,27)):
+    with tempfile.TemporaryDirectory(dir="build/tmp") as tmp:
+        here=Path(tmp)/"scratch"
+        shutil.copytree(Path("build")/root,here,ignore=shutil.ignore_patterns("build"))
+        for is_adapter in (False, True):
+            for suppress in (False, True):
+                test = "    def test_case(self): return self.body()\n" if is_adapter else "    test_case = body\n"
+                (here/"tests/test_zz_method.py").write_text(base+(quiet if suppress else "")+test)
+                result=sp.run(["make","test"],cwd=here,capture_output=True,text=True)
+                assert "entered generator" not in result.stdout + result.stderr
+                unexpected_pass = version==7 and is_adapter and suppress
+                assert result.returncode == (0 if unexpected_pass else 2)
+                n = passed + int(unexpected_pass)
+                failures = int(not unexpected_pass)
+                assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in result.stdout
+                assert f"Python: {n} passed, {failures} failed, 0 not run" in result.stdout
+                assert f"Overall: {388+n} passed, {failures} failed, 0 not run" in result.stdout
+                if version==9:
+                    assert "Test returned a value" in result.stdout + result.stderr
+                print(version,"adapter",is_adapter,"suppressed",suppress,"exit",result.returncode,"Python",n,failures,0)

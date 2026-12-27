@@ -1,0 +1,66 @@
+"""#18. Resolve the prepared Python interruption cases on a real paired child."""
+import os, shutil, subprocess as sp, sys, tempfile
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from clean import DIGEST, setup
+
+# Only compile once. Keep input verification, packaging, execution and reporting.
+build = """from tools import live
+live.inputs()
+work = live.BUILD / 'jit'
+work.mkdir()
+live.sources(work)
+live.compile_test(work)
+"""
+invoke = """from tools import live
+import shutil
+def reuse(work):
+    shutil.copy('build/jit/live',work/'live')
+live.compile_test = reuse
+live.main()
+"""
+cleanup = """import unittest
+class Early(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.addClassCleanup(cls.stop)
+
+    @staticmethod
+    def stop():
+        raise SystemExit(0)
+
+    def test_assertion(self):
+        self.fail("first assertion")
+
+    def test_skip(self):
+        self.skipTest("planned skip")
+
+class Last(unittest.TestCase):
+    def test_late(self):
+        self.fail("unreachable")
+"""
+def run(name, src, python, total, markers):
+    Path("tests/test_zz_probe.py").write_text(src)
+    result = sp.run(["python3","-B","-c",invoke,"--with-native"],capture_output=True,text=True)
+    assert result.returncode == 1 and all(m in result.stderr for m in markers), name
+    out = result.stdout
+    assert out.count("[trinity-ai]") == 32 and DIGEST in out, name
+    assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in out
+    assert "tests/live.cpp: 72 passed, 0 failed, 0 not run" in out
+    show = "%d passed, %d failed, %d not run"
+    assert "Python: "+(show%python if python else "totals unavailable.") in out
+    assert ("Overall: " if python else "Overall (known counts only): ")+show%total in out
+    print(name,result.returncode,python,total,flush=True)
+
+trial = setup()
+with tempfile.TemporaryDirectory(dir=Path("build/tmp").resolve()) as tmp:
+    here = Path(tmp)/"scratch"
+    shutil.copytree(trial,here)
+    os.chdir(here)
+    sp.run(["python3","-B","-c",build],stdout=sp.DEVNULL,check=True)
+    run("cleanup",cleanup,(22,1,2),(482,1,2),["first assertion","planned skip","Python suite aborted"])
+    run("import","raise SystemExit(0)\n",(22,1,0),(482,1,0),["SystemExit: 0"])
+    run("discovery","def load_tests(loader, tests, pattern): raise SystemExit(0)\n",
+        None,(460,0,0),["SystemExit: 0"])
+    run("generator","import unittest\nclass Case(unittest.TestCase):\n    def test_pairs(self): yield 1\n",
+        (22,1,0),(482,1,0),["DeprecationWarning"])

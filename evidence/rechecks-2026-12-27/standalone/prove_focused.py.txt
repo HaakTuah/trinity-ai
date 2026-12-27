@@ -1,0 +1,17 @@
+"""Run retained and added result tests on each standalone checkpoint."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+for source in ("v5","v6","v7","v8"):
+    with tempfile.TemporaryDirectory(dir="build") as scratch:
+        root=Path(scratch) / "test"
+        shutil.copytree(Path("build")/source,root,ignore=shutil.ignore_patterns("build"))
+        shutil.copyfile("build/v8/tests/test_results.py", root/"tests/test_results.py")
+        (root/"build").mkdir()
+        p=subprocess.run([sys.executable,"-B","-m","unittest","tests.test_results"],cwd=root,timeout=20,capture_output=True,text=True)
+        print(sys.version.split()[0],source,"rc",p.returncode)
+        print(*[s.split(" (")[0] for s in p.stderr.splitlines() if s.startswith(("FAIL:","ERROR:","Ran ","FAILED","OK"))],sep=" | ")
+        assert p.returncode == (0 if source=="v8" else 1)

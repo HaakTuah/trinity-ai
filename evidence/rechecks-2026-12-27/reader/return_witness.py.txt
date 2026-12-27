@@ -1,0 +1,56 @@
+"""Detect Python methods credited without executing their bodies in a trusted, offline #26 tree."""
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
+import subprocess
+import sys
+
+source = Path(sys.argv[1])
+fixtures = '''import os, unittest, warnings
+from pathlib import Path
+
+case = os.environ["EXAMPLE"]
+class Example(unittest.TestCase):
+    if case in ("wrapper", "pass", "failure"):
+        def run(self, result=None):
+            return super().run(result)
+    if case == "scope":
+        def setUp(self):
+            self.enterContext(warnings.catch_warnings())
+            warnings.simplefilter("ignore", DeprecationWarning)
+    if case in ("pass", "failure"):
+        def test_body(self):
+            Path("entered").touch()
+            self.assertEqual(case, "pass")
+    else:
+        def test_body(self):
+            Path("entered").touch()
+            yield self.fail("unreached")
+'''
+problems = 0
+print("CPython", sys.version.split()[0])
+with TemporaryDirectory(dir="build") as tmp:
+    root = Path(tmp).resolve()
+    for name in ("Makefile", "tools/results.py", "tests/observer.c", "tests/turns.inc", "src/observer.c"):
+        (root / name).parent.mkdir(exist_ok=True)
+        copyfile(source / name, root / name)
+    (root / "tests/test_entry.py").write_text(fixtures)
+    (root / "build").mkdir()
+    marker = root / "entered"
+    for case in ("pass", "failure", "plain", "wrapper", "scope"):
+        marker.unlink(missing_ok=True)
+        outcome = subprocess.run([sys.executable, "-BS", "-m", "tools.results"], cwd=root,
+            env=dict(PATH="/usr/bin:/bin", HOME=str(root), TMPDIR=str(root), EXAMPLE=case),
+            text=True, capture_output=True, timeout=15)
+        lines = outcome.stdout.splitlines()
+        rows = [row for row in lines if row.startswith("Python: ")]
+        if len(rows) != 1 or lines.count("tests/observer.c: 388 passed, 0 failed, 0 not run") != 1:
+            raise SystemExit("Missing or duplicate suite evidence")
+        good = case == "pass"
+        passed, failed = int(good), int(not good)
+        valid = (outcome.returncode == failed and marker.exists() == (case in ("pass", "failure"))
+                 and rows == [f"Python: {passed} passed, {failed} failed, 0 not run"]
+                 and lines.count(f"Overall: {388 + passed} passed, {failed} failed, 0 not run") == 1)
+        print(case, "entered", int(marker.exists()), "exit", outcome.returncode, rows[0], "OK" if valid else "MISMATCH")
+        problems += int(not valid)
+raise SystemExit(int(problems > 0))

@@ -1,0 +1,56 @@
+"""#16/#18. Compare frozen standalone versions, verify the two stdout conflicts."""
+from pathlib import Path
+import difflib, hashlib, shutil, subprocess as sp, sys, tempfile
+
+old = Path('build/trial')
+new = Path('build/paired')
+head = 'fe04a9a4dcea7472159353ccff6d298c3c0b5aed'
+files = ('tools/results.py', 'tools/live.py', 'tests/test_results.py')
+def standalone(root, source, digest):
+    assert hashlib.sha256(source.read_bytes()).hexdigest()==digest
+    for f in files:
+        (root/f).parent.mkdir(parents=True,exist_ok=True)
+        (root/f).write_bytes(sp.check_output(['git','show',head+':'+f]))
+    sp.run(['patch','--batch','-F0','-s','-p1','-i',source.resolve()],cwd=root,check=True)
+    return [(root/f).read_text() for f in files]
+def focus():
+    cmd=['python3','-B','-m','unittest','tests.test_results.TestResults.test_launched_child_needs_evidence_and_a_clean_exit']
+    proc=sp.run(cmd,cwd=new,capture_output=True,text=True)
+    print('focused',proc.returncode,proc.stderr.count('unexpected keyword argument'),proc.stderr.count("has no attribute 'buffer'"))
+    return proc
+def change(text,old,new):
+    assert text.count(old)==1
+    return text.replace(old,new)
+with tempfile.TemporaryDirectory(dir='build/tmp') as tmp:
+    src = Path(tmp)
+    five=standalone(src/'old',Path(sys.argv[1]),'1c40d884dd64786718e8edc2666226a5f2d5607bd142957373a8d7cf4e8e0ae7')
+    seven=standalone(src/'new',Path(sys.argv[2]),'e2a395cb6499b5569fb7f2af61d92311e29ff5635a131d9eb31464c674be37d5')
+assert (old/files[0]).read_text()==five[0] and (old/files[2]).read_text()==five[2]
+assert not new.exists()
+shutil.copytree(old,new)
+(new/files[0]).write_text(seven[0])
+test = new/files[2]
+test.write_text(seven[2])
+source=(old/files[1]).read_text()
+# Preserve #16 runtime, selection and the existing seekable stream as a unit.
+start='def progress(counts, events):'
+assert source[source.index(start):source.index('        try:\n            # A seekable')]==five[1][five[1].index(start):five[1].index('        try:\n            subprocess.run(["./live"')]
+stream=source[source.index('            # A seekable'):source.index('        finally:\n            events')]
+call=next(line for line in seven[1].splitlines(True) if './live"' in line)
+ported=source[:source.index(start)] + change(seven[1][seven[1].index(start):],call,stream)
+assert ported.count('import sys\n')==1
+(new/files[1]).write_text(ported)
+first=focus()
+assert first.returncode==1 and first.stderr.count("unexpected keyword argument 'stdout'")==6
+s=change(seven[2],'def child(command, *, cwd, check):','def child(command, *, cwd, check, stdout):\n                    self.assertTrue(stdout.seekable())')
+test.write_text(s)
+second=focus()
+assert second.returncode==1 and second.stderr.count("has no attribute 'buffer'")==3
+s=change(s,'from io import StringIO','from io import BytesIO, StringIO')
+s=change(s,'redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:', 'redirect_stdout(StringIO()) as out, \\\n                        patch.object(out, "buffer", BytesIO(), create=True), redirect_stderr(StringIO()) as err:')
+test.write_text(s)
+assert focus().returncode==0
+sp.run(['make','test'],cwd=new,check=True)
+with Path('build/paired-v7.patch').open('w') as out:
+    for name in files:
+        out.writelines(difflib.unified_diff((old/name).read_text().splitlines(True),(new/name).read_text().splitlines(True),fromfile='a/'+name,tofile='b/'+name))

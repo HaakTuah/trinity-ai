@@ -1,0 +1,72 @@
+"""#18. Compare combined skip and fault, repairs and two blocked inputs."""
+from pathlib import Path
+import hashlib, shutil, subprocess as sp, sys, tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from clean import DIGEST, LIVE, setup
+
+SKIP = '    @unittest.skip("deliberate acceptance probe")\n'
+TEST = """import unittest
+from tools import live
+
+class Extra(unittest.TestCase):
+    def test_selected(self):
+        self.assertEqual(72, live.selected())
+"""
+PIN = 'runtime-print.cpp'
+PIN_SHA = '81824e664536a5653a4bca4b825154dc362d86dcac7156b775a5b58d40bdbf7f'
+
+def probe(folder,name,py,pack,overall,exit_code):
+    proc=sp.run(LIVE,cwd=folder,capture_output=True,text=True)
+    out, err=proc.stdout, proc.stderr
+    assert proc.returncode==exit_code, (name,proc.returncode)
+    rows={"tests/observer.c":(388,0,0),"Python":py,"tests/live.cpp":pack}
+    assert tuple(map(sum,zip(*rows.values())))==overall
+    rows["Overall"]=overall
+    for label,row in rows.items():
+        assert out.splitlines().count(label+": %d passed, %d failed, %d not run" % row)==1, (name,label)
+    skips=[s for s in (out+err).splitlines() if s.startswith("not run:") and "deliberate acceptance probe" in s]
+    assert len(skips)==py[2]
+    assert "Fetching " not in out+err
+    if name in ("missing","corrupt"):
+        assert "Invalid build input "+PIN in err
+        assert DIGEST not in out and not (folder/"build/trinity_ai.nrm").exists()
+        assert "CalledProcessError" not in err and "[trinity-ai]" not in out
+    else:
+        assert DIGEST in out and hashlib.sha256((folder/"build/trinity_ai.nrm").read_bytes()).hexdigest()==DIGEST
+        if name=="mixed":
+            assert "actual == want" in err and "SIGABRT" in err and "CalledProcessError" in err
+            assert "[trinity-ai]" not in out
+        else:
+            assert out.count("[trinity-ai]")==32
+            assert out.count("passed 18 trials")==out.count("passed 18 paired synthetic turns")==2
+            assert ("Incomplete checks" in err)==bool(exit_code)
+    print(name,proc.returncode,rows,flush=True)
+
+trial=setup()
+live=trial/"tools/results.py"
+assert hashlib.sha256(live.read_bytes()).hexdigest()=="d0a879de88dcf2b2724dffb77c2db22f6a4f44088177707bbbe0e01d762f77de"
+with tempfile.TemporaryDirectory(dir="build/tmp") as tmp:
+    here=Path(tmp)/"test"
+    shutil.copytree(trial,here,ignore=shutil.ignore_patterns("*.o","*.elf","*.nrm","test_observer"))
+    pin=here/"build/cache"/PIN
+    original=pin.read_bytes()
+    assert len(original)==2006 and hashlib.sha256(original).hexdigest()==PIN_SHA
+    pin.rename(here/"held")
+    probe(here,"missing",(27,0,0),(0,0,72),(415,0,72),1)
+    pin.write_bytes(bytes([original[0]^1])+original[1:])
+    assert pin.stat().st_size==len(original) and pin.read_bytes()!=original
+    probe(here,"corrupt",(27,0,0),(0,0,72),(415,0,72),1)
+    pin.write_bytes(original)
+    extra=here/"tests/test_zz_extra.py"
+    assert not extra.exists()
+    extra.write_text(TEST.replace("    def test_selected",SKIP+"    def test_selected"))
+    fixture=here/"tests/automatic.hpp"
+    source=fixture.read_text()
+    token="assert(actual == want);"
+    assert source.count(token)==1
+    fixture.write_text(source.replace(token,"if (!actual.empty()) actual[0] ^= 1;\n        "+token))
+    probe(here,"mixed",(27,0,1),(37,1,34),(452,1,35),1)
+    fixture.write_text(source)
+    probe(here,"skip-only",(27,0,1),(72,0,0),(487,0,1),1)
+    extra.write_text(TEST)
+    probe(here,"corrected",(28,0,0),(72,0,0),(488,0,0),0)

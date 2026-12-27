@@ -1,0 +1,28 @@
+"""Add binary payload assertions to a copy of the existing paired fixture."""
+from pathlib import Path
+import shutil, subprocess as sp, tempfile
+
+case = "tests.test_results.TestResults.test_launched_child_needs_evidence_and_a_clean_exit"
+for tree in ("trial", "paired"):
+    with tempfile.TemporaryDirectory(dir="build/tmp") as tmp:
+        here = Path(tmp)/"scratch"
+        shutil.copytree(Path("build")/tree,here,ignore=shutil.ignore_patterns("build"))
+        (here/"build").mkdir()
+        test = here/"tests/test_results.py"
+        text = test.read_text()
+        write = "                    if data is not None:\n                        (cwd / \"progress\").write_bytes(data)\n"
+        verify = '                    self.assertIn("tests/live.cpp: " + expected, out.getvalue())\n'
+        assert text.count(write)==text.count(verify)==1
+        payload = repr(bytes([255, 0, 13, 10, 128]))
+        text = text.replace(write, f"                    stdout.write({payload})\n"+write)
+        text = text.replace(verify, verify +
+              f"                    self.assertEqual(out.buffer.getvalue(), {payload} if status == 0 else b'')\n")
+        end = '                        self.assertIn("Invalid trial progress", err.getvalue())\n'
+        assert text.count(end)==1
+        test.write_text(text.replace(end, end+"                print('checked-buffer',status)\n"))
+        proc=sp.run(["python3","-B","-m","unittest",case],cwd=here,capture_output=True,text=True)
+        proc.check_returncode()
+        assert proc.stdout.count("checked-buffer 0\n")==3
+        assert proc.stdout.count("checked-buffer 23\n")==2
+        assert proc.stdout.count("checked-buffer None\n")==1
+        print(tree,"forwarded 3 binary payloads, withheld 2, no launch 1")

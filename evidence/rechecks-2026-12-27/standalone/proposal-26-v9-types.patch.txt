@@ -1,0 +1,42 @@
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -5,6 +5,7 @@
+ import inspect
+ import re
+ import subprocess
++import sys
+ import traceback
+ import unittest
+ from contextlib import ExitStack
+@@ -106,8 +107,10 @@
+ 
+     def addSuccess(self, test):
+         if self.guarded is False:
+-            error = TypeError("Cannot verify the test return. Mend: Use an ordinary unittest method.")
+-            self.addError(test, (TypeError, error, None))
++            try:
++                raise TypeError("Cannot verify the test return. Mend: Use an ordinary unittest method.")
++            except TypeError:
++                self.addError(test, sys.exc_info())
+             return
+         super().addSuccess(test)
+         self.passed += 1
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -108,11 +108,11 @@
+                 self.fail("instance override was lost")
+ 
+         case = Example()
+-        case.runTest = run
+-        suite = unittest.TestSuite([case, case])
+-        with self.assertRaises(KeyboardInterrupt):
+-            results.python_cases(suite, StringIO())
+-        self.assertIs(case.runTest, run)
++        with patch.object(case, "runTest", run):
++            suite = unittest.TestSuite([case, case])
++            with self.assertRaises(KeyboardInterrupt):
++                results.python_cases(suite, StringIO())
++            self.assertIs(case.runTest, run)
+         self.assertEqual(calls, [1, 1])
+ 
+     def test_slot_cannot_silently_bypass_return_check(self):

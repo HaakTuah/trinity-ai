@@ -1,0 +1,57 @@
+"""Check whether a quiet fixture can hide an unexecuted test method. Run from a trusted #26 tree."""
+from functools import wraps
+from io import StringIO
+from pathlib import Path
+import sys
+import unittest
+import warnings
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+from tools import results
+
+def wrapped(function):
+    @wraps(function)
+    def call(self):
+        self.entered.append("wrapper")
+        return function(self)
+    return call
+
+class Example(unittest.TestCase):
+    def setUp(self):
+        self.entered = []
+        if self.quiet:
+            self.enterContext(warnings.catch_warnings())
+            warnings.simplefilter("ignore", DeprecationWarning)
+
+    @wrapped
+    def test_normal(self):
+        self.entered.append("body")
+
+    def test_yield(self):
+        self.entered.append("body")
+        yield self.fail("unreached")
+
+    test_decorated = wrapped(test_yield)
+
+    def test_adapter(self):
+        self.entered.append("wrapper")
+        return self.test_yield()
+
+    async def test_async(self):
+        self.entered.append("body")
+        self.fail("unreached")
+
+problems = 0
+print("CPython", sys.version.split()[0])
+for name in ("normal", "yield", "adapter", "decorated", "async"):
+    for quiet in (False, True):
+        case = Example("test_" + name)
+        case.quiet = quiet
+        with warnings.catch_warnings(record=True):
+            counts, ok = results.python_cases(unittest.TestSuite([case]), StringIO())
+        expected = name == "normal"
+        valid = (ok == expected and ("body" in case.entered) == expected
+                 and counts == results.Counts(int(expected), int(not expected), 0))
+        print(name, "quiet", int(quiet), "entered", case.entered, "ok", int(ok), counts, "OK" if valid else "MISMATCH")
+        problems += int(not valid)
+raise SystemExit(int(problems > 0))

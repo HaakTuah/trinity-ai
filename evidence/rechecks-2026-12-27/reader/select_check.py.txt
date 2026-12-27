@@ -1,0 +1,32 @@
+"""Inspect real #26 combined CLI with on-disk selection errors using unmodified suites."""
+import subprocess, sys, shutil, tempfile
+from pathlib import Path
+tree = Path(sys.argv[1])
+for case, bad in [('control', b''), ('missing', None), ('malformed', b'// synthetic\n{0, 1}\n'),
+                  ('bad-utf8', b'// synthetic\n{\xff},\n'), ('directory', b''), ('shape-only', b'// synthetic\n{invalid},\n')]:
+    with tempfile.TemporaryDirectory(dir='build') as temp:
+        work = Path(temp).resolve()
+        for folder in ('tools','tests','src'):
+            shutil.copytree(tree / folder, work / folder)
+        shutil.copyfile(tree/'Makefile', work/'Makefile')
+        (work / 'build').mkdir()
+        inc = work / 'tests/turns.inc'
+        if case != 'control':
+            inc.unlink()
+            if case == 'directory':
+                inc.mkdir()
+            elif bad is not None:
+                inc.write_bytes(bad)
+        result = subprocess.run([sys.executable, '-BS','-m','tools.live','--with-native','--unprepared'],
+                                cwd=work, capture_output=True, timeout=15, text=True,
+                                env=dict(PATH='/usr/bin:/bin',HOME=str(work),TMPDIR=str(work)))
+        lines = [row.split('. Mend:')[0] for row in result.stdout.splitlines()
+                 if row.startswith(('tests/observer.c:', 'Python:', 'tests/live.cpp:', 'Overall'))]
+        failing = [row.split()[1] for row in result.stderr.splitlines() if row.startswith(('FAIL: ', 'ERROR: '))]
+        print(case, result.returncode, lines, failing, 'mend', 'Mend:' in result.stderr, flush=True)
+        if case in ('control', 'shape-only'):
+            text = (tree / 'tests/live.cpp').read_text()
+            declaration = text[text.index('enum Overlap'):text.index('// Keep progress')]
+            check = subprocess.run(['g++','-std=c++20','-Itests','-fsyntax-only','-x','c++','-'],
+                                    input=declaration, cwd=work, text=True, timeout=15, capture_output=True)
+            print('C++ trial declaration syntax', check.returncode, flush=True)

@@ -1,0 +1,28 @@
+"""#18. Characterize a v7 limitation on CPython without changing the runner."""
+from pathlib import Path
+import shutil, subprocess as sp, tempfile
+
+base = """import unittest, warnings
+class Case(unittest.TestCase):
+    def body(self):
+        print("entered generator",flush=True)
+        yield self.fail, "unexecuted"
+"""
+quiet = """    def setUp(self):
+        self.enterContext(warnings.catch_warnings())
+        warnings.simplefilter("ignore", DeprecationWarning)
+"""
+with tempfile.TemporaryDirectory(dir="build/tmp") as tmp:
+    here=Path(tmp)/"trial"
+    shutil.copytree("build/paired",here,ignore=shutil.ignore_patterns("build"))
+    for is_adapter in (False,True):
+        for suppress in (False,True):
+            test = "    def test_case(self): return self.body()\n" if is_adapter else "    test_case = body\n"
+            (here/"tests/test_zz_method.py").write_text(base+(quiet if suppress else "")+test)
+            result=sp.run(["make","test"],cwd=here,capture_output=True,text=True)
+            assert "entered generator" not in result.stdout
+            unexpected_pass = is_adapter and suppress
+            assert result.returncode == (0 if unexpected_pass else 2)
+            summary = "26 passed, 0 failed" if unexpected_pass else "25 passed, 1 failed"
+            assert "Python: "+summary+", 0 not run" in result.stdout
+            print("adapter",is_adapter,"suppressed",suppress,"exit",result.returncode,summary)

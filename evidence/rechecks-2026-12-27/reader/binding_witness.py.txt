@@ -1,0 +1,43 @@
+"""Check actual dispatch when unittest stores runTest in a slot. Use a trusted #26 source tree."""
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
+import subprocess
+import sys
+
+source = Path(sys.argv[1])
+fixture = '''from pathlib import Path
+import os, unittest
+class Example(unittest.TestCase):
+    __slots__ = ("runTest",)
+    def __init__(self, methodName="runTest"):
+        super().__init__(methodName)
+        self.runTest = self.body
+
+    if os.environ["KIND"] == "ordinary":
+        def body(self):
+            Path("entered").touch()
+    else:
+        def body(self):
+            Path("entered").touch()
+            yield self.fail("unreached")
+'''
+
+print("CPython", sys.version.split()[0])
+with TemporaryDirectory(dir="build") as tmp:
+    root = Path(tmp).resolve()
+    for file in ("Makefile", "tools/results.py", "tests/observer.c", "src/observer.c"):
+        (root / file).parent.mkdir(exist_ok=True)
+        copyfile(source / file, root / file)
+    (root / "tests/test_binding.py").write_text(fixture)
+    (root / "build").mkdir()
+    marker = root / "entered"
+    for kind in ("ordinary", "generator"):
+        marker.unlink(missing_ok=True)
+        run = subprocess.run([sys.executable, "-BS", "-m", "tools.results"], cwd=root,
+            env=dict(PATH="/usr/bin:/bin", HOME=str(root), TMPDIR=str(root), KIND=kind),
+            text=True, capture_output=True, timeout=15)
+        rows = [row for row in run.stdout.splitlines() if row.startswith(("Python: ", "Overall: "))]
+        print(kind, "entered", int(marker.exists()), "exit", run.returncode, rows)
+        if len(rows) != 2 or run.returncode == 0 and not marker.exists():
+            raise SystemExit(1)

@@ -1,0 +1,66 @@
+"""#16 and #18. Prepare a fresh offline trial from verified local inputs."""
+import hashlib, io, json, os, shutil, socket, subprocess as sp, sys, tarfile
+from pathlib import Path
+
+HEAD = 'b4e52f65143d5ae920364cff91db03074d42e219'
+DIFFS = {
+    'overlay-b4e52f65.patch': '148c20c8deab0ccd23c7b2894a38aa543113ecaf7eb63652a8b4edfcbd360c71',
+    'invalid-progress.patch': '25e2eb96e95888786ab2ad0bedeebf5599a6dd1dc64f578ab7962d8ccadbb9fa',
+}
+
+def verify(path, digest):
+    assert not path.is_symlink() and path.is_file()
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, path.name
+
+def main(patches, pins, tools):
+    try:
+        socket.socket()
+    except PermissionError:
+        pass
+    else:
+        sys.exit("External network denial required")
+    assert os.sysconf('SC_PAGE_SIZE') == 4096
+    assert sp.check_output(['git','rev-parse','HEAD'], text=True).strip() == HEAD
+    for name, digest in DIFFS.items():
+        verify(patches/name, digest)
+    verify(pins/'inputs.sha256','f89a0e6e3f217bf12d6ca3f3b86bba2bc851674d258b6af01ccadf10094f9911')
+    verify(tools/'tools.json','6e0dfc22e9ceeb5c098c17a20675a5f768a91a3d1b8461626fc1c46031f788c3')
+    checked = 0
+    for name, (_, size, digest) in json.loads((tools/'tools.json').read_bytes()).items():
+        deb = tools/(name+'.deb')
+        verify(deb, digest)
+        assert deb.stat().st_size == int(size)
+        data = sp.check_output(['dpkg-deb','--fsys-tarfile',deb])
+        with tarfile.open(fileobj=io.BytesIO(data)) as src:
+            for item in src:
+                assert not Path(item.name).is_absolute() and '..' not in Path(item.name).parts
+                path = tools/'llvm'/item.name
+                if item.isfile():
+                    assert not path.is_symlink() and path.read_bytes() == src.extractfile(item).read()
+                    checked += 1
+                if item.issym():
+                    assert os.readlink(path) == item.linkname
+    print('Verified LLVM 18 files',checked,flush=True)
+    tree = Path('build/trial')
+    tree.mkdir()
+    files = ['src', 'tools', 'tests', 'checks', 'Makefile', 'mod.ld', 'mod.toml']
+    data = sp.check_output(['git','archive',HEAD,*files])
+    with tarfile.open(fileobj=io.BytesIO(data)) as source:
+        source.extractall(tree,filter='data')
+    for name in DIFFS:
+        sp.run(['patch','--batch','-F0','-s','-p1','-i',patches/name],cwd=tree,check=True)
+    (tree/'build/cache').mkdir(parents=True)
+    inputs = (pins/'inputs.sha256').read_text().splitlines()
+    assert len(inputs)==12
+    for line in inputs:
+        digest, name = line.split()
+        verify(pins.parent/name, digest)
+        shutil.copyfile(pins.parent/name, tree/name)
+        verify(tree/name, digest)
+    print('Verified inputs',len(inputs),flush=True)
+    for args in [['make','test'], ['make','setup'], ['python3','-B','-m','tools.live','--prepare']]:
+        sp.run(args,cwd=tree,check=True)
+    print('Prepared',flush=True)
+
+if __name__ == '__main__':
+    main(*(Path(s).resolve() for s in sys.argv[1:]))

@@ -1,0 +1,75 @@
+"""Replay injected faults through the real packaged driver, and rebuild a clean control."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+tree = Path(sys.argv[1]).resolve()
+root = Path("build/package-v8").resolve()
+binary = root / "build/instrumented"
+digest = "0ee52b2647a71aa2b50bed45a1af0fa0274f76a0a1d44c429db2999c6d68cd10"
+for path in ("tools/results.py","tools/live.py","tests/test_results.py"):
+    shutil.copyfile(tree / path, root / path)
+for path in ("src/observer.c", "tests/live.cpp", "tests/turns.inc"):
+    assert (tree / path).read_bytes() == (root / path).read_bytes()
+command = [sys.executable, "-B"]
+fixture = '''from tools import live
+import os, subprocess, shutil
+def compile_fixture(work):
+    if os.environ["REPLAY_FAULT"] != "prelaunch":
+        shutil.copy(os.environ["FIXTURE"],work / "live")
+live.compile_test = compile_fixture
+real = subprocess.run
+def observed(command, *args, **kwargs):
+    if command[0] != "./live":
+        return real(command, *args, **kwargs)
+    try:
+        p = real(command,*args,**kwargs)
+    except subprocess.CalledProcessError as e:
+        print("observed", e.returncode, flush=True)
+        raise
+    except OSError:
+        print("observed prelaunch", flush=True)
+        raise
+    print("observed",p.returncode,flush=True)
+    return p
+subprocess.run=observed
+live.main()'''
+unknown = "totals unavailable."
+def fmt(c):
+    if c is None: return unknown
+    p,f,u = c
+    return f"{p} passed, {f} failed, {u} not run"
+cases = [
+    ("prelaunch", "prelaunch", (0,0,36)),
+    ("missing", 0, None), ("empty", 0, None),
+    ("boundary", 0, (18,0,18)), ("second", 0, (18,1,17)), ("during", 23, (19,1,16)),
+    ("late", 23, (36,0,0)), ("malformed", 23, None),
+    ("control", 0, (36,0,0)), ("clean", 0, (36,0,0)),
+]
+old = '--before' in sys.argv
+total_python = 21 if old else 25
+for mode, expected, live in cases:
+    if mode == 'clean' and '--quick' in sys.argv: continue
+    cmd = command + (["-m","tools.live"] if mode=="clean" else ["-c",fixture]) + ["--with-native"]
+    if old and mode in ("empty", "missing"): live = (0,0,36)
+    p = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=150,
+                       env=dict(os.environ, REPLAY_FAULT=mode, FIXTURE=str(binary)))
+    out = p.stdout
+    code_ok = "status 23" in p.stderr
+    assert digest in out, mode
+    assert p.returncode == int(mode not in ("clean","control")), (mode,p.returncode)
+    assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in out, mode
+    assert "Python: " + fmt((total_python,0,0)) in out, mode
+    assert "tests/live.cpp: " + fmt(live) in out, mode
+    known = 388+total_python
+    total = (known+live[0], *live[1:]) if live else (known,0,0)
+    assert ("Overall: " if live else "Overall (known counts only): ") + fmt(total) in out, mode
+    if mode != "clean": assert f"observed {expected}\n" in out, mode
+    if expected == 23: assert code_ok == (not old or mode != "malformed"), mode
+    if mode == "malformed": assert "Invalid trial progress" in p.stderr
+    if mode in ("clean","control","empty","missing","late","malformed"):
+        assert out.count("[trinity-ai]") == 16 and out.count("passed 18 trials") == 2, mode
+    print(mode, "child", expected if mode!="clean" else "direct", "driver", p.returncode, "live",live,
+          "overall",total,"status visible",int(code_ok),"records",out.count("[trinity-ai]"),flush=True)

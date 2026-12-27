@@ -1,0 +1,22 @@
+import {readFileSync} from "node:fs";
+import {parseConfig, standing, survey} from "./core/scripts/shape.mjs";
+import {systemOf} from "./core/scripts/shape-survey.mjs";
+import {selection} from "./core/scripts/select-reach.mjs";
+import {unreachedReaders} from "./core/scripts/shape-readers.mjs";
+import assert from "node:assert/strict";
+assert.equal(process.version, "v24.22.3");
+assert.equal(process.env.CORE_PACKAGES_UNREACHED, "1");
+assert.deepEqual(unreachedReaders(), []);
+const files = ["tools/party_trial.py", "tools/setup.py", "checks/shape.json", "tools/results.py", "tools/live.py", "tests/test_results.py", "tests/live.cpp", "tests/automatic.hpp", "tests/guest.hpp", "tests/turns.inc", "src/observer.c"];
+for (const name of ["map27", "map-merged", "map-header"]) {
+  const config = parseConfig(readFileSync("../" + name + ".json", "utf8"));
+  const {texts, tests, missing} = standing(config);
+  assert.equal(missing, null);
+  const {readers, read, reach, scripts, unsure} = survey(texts, config, tests);
+  console.log("probe", name, read.functions, read.imports, tests.size, [...readers.values()].length);
+  for (const f of files) {
+    const system = systemOf(config, f);
+    const pick = selection({changed: [f], texts, tests, reach, scripts, unsure, config});
+    console.log("probe", f, system, config.systems[system]?.domain, readers.get(f) ?? "-", tests.has(f), pick.all ? "all" : pick.tests.length, pick.tests.includes("tests/test_results.py"), pick.tests.includes("tests/live.cpp"));
+  }
+}

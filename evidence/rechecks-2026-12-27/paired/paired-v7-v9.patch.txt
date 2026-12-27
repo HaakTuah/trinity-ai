@@ -1,0 +1,166 @@
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -7,8 +7,9 @@
+ import subprocess
+ import traceback
+ import unittest
+-import warnings
++from contextlib import ExitStack
+ from dataclasses import dataclass
++from functools import wraps
+ 
+ 
+ @dataclass
+@@ -42,9 +43,48 @@
+     return bool(suites) and all(c and c.passed and not c.failed and not c.unrun for c in suites.values())
+ 
+ 
++def require_none(value):
++    if value is not None:
++        if inspect.iscoroutine(value):
++            value.close()
++        raise TypeError("Test returned a value. Mend: Run its body and assertions before returning None.")
++
++
++def check_method(test, restore):
++    # Check what the method returns, even behind decorators or a warning
++    # filter. Bind only on this instance and restore its previous attribute.
++    if not isinstance(test, unittest.TestCase):
++        return
++    name = "_testFunc" if isinstance(test, unittest.FunctionTestCase) else test._testMethodName
++    method = getattr(test, name)
++
++    @wraps(method)
++    def checked(*args, **kwargs):
++        require_none(method(*args, **kwargs))
++
++    @wraps(method)
++    async def awaited(*args, **kwargs):
++        require_none(await method(*args, **kwargs))
++
++    attrs = vars(test)
++    if name in attrs:
++        restore.callback(attrs.__setitem__, name, attrs[name])
++    else:
++        restore.callback(attrs.pop, name, None)
++    asynchronous = inspect.iscoroutinefunction(method) and isinstance(test, unittest.IsolatedAsyncioTestCase)
++    bound = awaited if asynchronous else checked
++    attrs[name] = bound
++    # A slot or descriptor can take precedence over the instance dictionary.
++    return getattr(test, name) is bound
++
++
+ class Cases(unittest.TextTestResult):
+     passed = 0
+     failed = 0
++
++    def __init__(self, *args):
++        super().__init__(*args)
++        self.restore = ExitStack()
+ 
+     def problems(self):
+         return len(self.failures) + len(self.errors) + len(self.expectedFailures) + len(self.unexpectedSuccesses)
+@@ -53,8 +93,10 @@
+         super().startTest(test)
+         self.before = self.problems()
+         self.finished = self.passed + len(self.skipped)
++        self.guarded = check_method(test, self.restore)
+ 
+     def stopTest(self, test):
++        self.restore.close()
+         # Multiple subtests and cleanups can fail in one invocation. Fixture
+         # errors happen outside these callbacks and still fail the suite.
+         # An interrupted method can stop without any outcome callback.
+@@ -63,15 +105,8 @@
+         super().stopTest(test)
+ 
+     def addSuccess(self, test):
+-        # A warning filter in setUp can hide unittest's non-None return
+-        # warning. A generator's body still never ran.
+-        if isinstance(test, unittest.FunctionTestCase):
+-            method = getattr(test, "_testFunc", None)
+-        else:
+-            method = getattr(test, getattr(test, "_testMethodName", ""), None)
+-        if (inspect.isgeneratorfunction(method) or inspect.isasyncgenfunction(method)
+-                or inspect.iscoroutinefunction(method) and not isinstance(test, unittest.IsolatedAsyncioTestCase)):
+-            error = TypeError("Unexecuted test body. Mend: Use a regular method or an isolated async test case.")
++        if self.guarded is False:
++            error = TypeError("Cannot verify the test return. Mend: Use an ordinary unittest method.")
+             self.addError(test, (TypeError, error, None))
+             return
+         super().addSuccess(test)
+@@ -87,10 +122,7 @@
+     selected = suite.countTestCases()
+     result = Cases(unittest.TextTestRunner(stream=stream).stream, True, 0)
+     try:
+-        with warnings.catch_warnings():
+-            # A run() wrapper changes the warning's source module.
+-            warnings.filterwarnings("error", category=DeprecationWarning,
+-                                    message=r"It is deprecated to return a value that is not None from a test case\b")
++        with result.restore:
+             suite.run(result)
+     except (Exception, SystemExit):
+         traceback.print_exc(file=result.stream)
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -82,12 +82,58 @@
+             def setUp(self):
+                 warnings.simplefilter("ignore", DeprecationWarning)
+ 
+-        for case in (Example, ReturnsGenerator, Quiet):
++        class QuietAdapter(Quiet):
++            def test_pairs(self):
++                return super().test_pairs()
++
++        for case in (Example, ReturnsGenerator, Quiet, QuietAdapter):
+             with self.subTest(case=case), warnings.catch_warnings():
+-                suite = unittest.TestSuite([case("test_pairs")])
++                test = case("test_pairs")
++                suite = unittest.TestSuite([test])
+                 output = StringIO()
+                 self.assertEqual(results.python_cases(suite, output), (results.Counts(failed=1), False))
+                 self.assertIn("test_pairs", output.getvalue())
++                self.assertNotIn("test_pairs", vars(test))
++
++    def test_reused_instance_restores_method_after_success_and_interrupt(self):
++        calls = []
++
++        def run():
++            calls.append(1)
++            if len(calls) == 2:
++                raise KeyboardInterrupt
++
++        class Example(unittest.TestCase):
++            def runTest(self):
++                self.fail("instance override was lost")
++
++        case = Example()
++        case.runTest = run
++        suite = unittest.TestSuite([case, case])
++        with self.assertRaises(KeyboardInterrupt):
++            results.python_cases(suite, StringIO())
++        self.assertIs(case.runTest, run)
++        self.assertEqual(calls, [1, 1])
++
++    def test_slot_cannot_silently_bypass_return_check(self):
++        class Slotted(unittest.TestCase):
++            __slots__ = ("runTest",)
++
++            def __init__(self):
++                super().__init__()
++                self.runTest = self.pairs
++
++            def pairs(self):
++                yield self.fail, "never executed"
++
++        case = Slotted()
++        output = StringIO()
++        with warnings.catch_warnings():
++            warnings.simplefilter("ignore", DeprecationWarning)
++            outcome = results.python_cases(unittest.TestSuite([case]), output)
++        self.assertEqual(outcome, (results.Counts(failed=1), False))
++        self.assertIn("Cannot verify", output.getvalue())
++        self.assertNotIn("runTest", vars(case))
+ 
+     def test_failure_with_test_case_data(self):
+         class Example(unittest.TestCase):

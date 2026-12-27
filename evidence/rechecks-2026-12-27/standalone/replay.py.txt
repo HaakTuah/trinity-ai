@@ -1,0 +1,143 @@
+"""Standalone #26 CLI replay. Synthetic package and child, real driver, native C and unittest discovery."""
+from pathlib import Path
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+PY_CASES = """import os, signal, unittest
+
+def interrupt(where):
+    if os.environ["CASE"] == where:
+        signal.raise_signal(signal.SIGINT)
+
+def load_tests(loader, tests, pattern):
+    interrupt("discovery")
+    return tests
+
+class Cases(unittest.TestCase):
+    def test_1(self):
+        self.assertEqual(1 + 1, 2)
+
+    def test_2(self):
+        interrupt("method")
+
+    @classmethod
+    def tearDownClass(cls):
+        interrupt("teardown")
+"""
+DRIVER = r'''
+from tools import live
+import hashlib, os, subprocess
+from zipfile import ZipFile
+from pathlib import Path
+
+def package(command, **options):
+    assert command == ["make", "--no-print-directory", "package"]
+    path = live.BUILD / live.NAME
+    with ZipFile(path, "w") as archive:
+        for member in ("mod_syms.bin", "mod_binary.bin"):
+            archive.writestr(member, b"test")
+    return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}"
+
+def compile_script(work):
+    if os.environ["CASE"] == "prelaunch":
+        return
+    child = work / "live"
+    # Only literals from the local fixture, no paths or external inputs.
+    child.write_text("#!/usr/bin/env python3\n" + """import os
+from pathlib import Path
+data = os.environ["DATA"]
+path = Path("progress")
+if data == "directory":
+    path.mkdir()
+elif data != "missing":
+    path.write_bytes(data.encode("ascii"))
+raise SystemExit(int(os.environ["STATUS"]))
+""")
+    child.chmod(0o700)
+
+original = subprocess.run
+def observed(command, *args, **kwargs):
+    if command[0] != "./live":
+        return original(command, *args, **kwargs)
+    try:
+        result = original(command, *args, **kwargs)
+    except subprocess.CalledProcessError as error:
+        print("observed", error.returncode, flush=True)
+        raise
+    except OSError:
+        print("observed prelaunch", flush=True)
+        raise
+    print("observed", result.returncode, flush=True)
+    return result
+
+live.inputs = lambda: None
+live.sources = lambda work: None
+live.compile_test = compile_script
+live.subprocess.check_output = package
+live.subprocess.run = observed
+live.main()
+'''
+PASS = ">+" * 36
+CASES = [
+    ("prelaunch", "missing", None), ("missing", "missing", 0), ("empty", "", 0),
+    ("missing-bad", "missing", 23), ("empty-bad", "", 23),
+    ("boundary", ">+" * 18, 0), ("second", ">+" * 18 + ">", 0),
+    ("second-bad", ">+" * 19 + ">", 23), ("late", PASS, 23),
+    ("malformed", ">+?", 0), ("malformed-bad", ">+?", 23),
+    ("unreadable", "directory", 23), ("excess", PASS + ">", 0),
+    ("all", PASS, 0),
+]
+COUNT = re.compile(r"^(tests/observer\.c|Python|tests/live\.cpp|Overall(?: \(known counts only\))?): "
+                   r"(?:totals unavailable\.|(\d+) passed, (\d+) failed, (\d+) not run)", re.M)
+def parse(out):
+    return {key: (int(p), int(f), int(u)) if p else None for key, p, f, u in COUNT.findall(out)}
+
+def run(root, case, data="missing", child=None, *, native=False):
+    cmd = [sys.executable, "-B"] + (["-m", "tools.results"] if native else ["-c", DRIVER, "--with-native"])
+    result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ, CASE=case, DATA=data, STATUS=str(child)))
+    obs = re.findall(r"^observed (.*)$", result.stdout, re.M)
+    observed = obs[0] if obs else "-"
+    assert observed == ("prelaunch" if case == "prelaunch" else str(child) if child is not None else "-"), case
+    counts = parse(result.stdout)
+    receipt = any(word in result.stderr for word in ("status 23", "exited 23", "code 23"))
+    print("native" if native else "driver", case, "child", observed, "exit", result.returncode,
+          "status-visible", int(receipt), counts, flush=True)
+    assert result.returncode == (-2 if case in ("discovery","method","teardown") else 0 if case=="all" else 1)
+    if args.check:
+        assert counts.get("tests/observer.c") == (388,0,0), case
+        assert counts["Python"] == {"discovery": None, "method": (1,1,0)}.get(case, (2,0,0)), case
+        if child == 23:
+            assert receipt, case
+        if not native:
+            want = {"boundary":(18,0,18), "second":(18,1,17), "second-bad":(19,1,16),
+                    "late":(36,0,0), "all":(36,0,0)}.get(case)
+            if child is None:
+                want = (0,0,36)
+            assert counts["tests/live.cpp"] == want, case
+        items = [v for k,v in counts.items() if not k.startswith("Overall")]
+        key = "Overall (known counts only)" if None in items else "Overall"
+        assert counts[key] == tuple(map(sum,zip(*(v for v in items if v)))), case
+
+parser = argparse.ArgumentParser()
+parser.add_argument("tree", type=Path)
+parser.add_argument("--check", action="store_true")
+args = parser.parse_args()
+with tempfile.TemporaryDirectory(dir=Path("build")) as scratch:
+    root = Path(scratch)
+    for file in ("Makefile","tests/observer.c","tests/turns.inc","src/observer.c",
+                 "tools/results.py", "tools/live.py", "tools/verify.py", "tools/setup.py"):
+        (root / file).parent.mkdir(exist_ok=True)
+        shutil.copyfile(args.tree / file, root / file)
+    (root / "tests/test_interrupt.py").write_text(PY_CASES)
+    (root / "build").mkdir()
+    for case in CASES:
+        run(root,*case)
+    for where in ("discovery", "method", "teardown"):
+        for native in (True, False):
+            run(root,where,native=native)

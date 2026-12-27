@@ -1,0 +1,39 @@
+"""Apply synthetic fault injection to a scratch copy of the standalone C++ child, outside the change."""
+from pathlib import Path
+import os
+import shutil
+from tools import live
+source = Path("tests/live.cpp")
+old = source.read_text()
+edits = [
+    ("static void mark(char event) {", """static bool inject(const char *mode) {
+    const char *want = getenv("REPLAY_FAULT");
+    return want && !strcmp(want, mode);
+}
+static void mark(char event) {"""),
+    ("            mark('>');", """            if (inject("boundary") && base == (18 << 20)) return 0;
+            mark('>');
+            if (inject("second") && base == (18 << 20)) return 0;
+            if (inject("during") && base == (18 << 20) && t.overlap == SIBLINGS) return 23;"""),
+    ("    munmap(rdram, RAM);", """    munmap(rdram, RAM);
+    if (inject("missing")) assert(!std::remove("progress"));
+    if (inject("empty")) { std::ofstream truncated("progress", std::ios::trunc); }
+    if (inject("malformed")) { mark('?'); return 23; }
+    if (inject("late")) return 23;"""),
+]
+new = old
+for key, replacement in edits:
+    assert new.count(key) == 1
+    new = new.replace(key, replacement)
+live.inputs()
+from tempfile import TemporaryDirectory
+with TemporaryDirectory(dir="build") as work:
+    w = Path(work)
+    live.sources(w)
+    try:
+        source.write_text(new)
+        live.compile_test(w)
+        shutil.copy(w / "live", "build/instrumented")
+    finally:
+        source.write_text(old)
+print("instrumented child compiled, source restored")

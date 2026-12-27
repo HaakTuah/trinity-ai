@@ -1,0 +1,38 @@
+"""#18. Verify the fresh untouched paired v9 supplement via the real CLI."""
+from pathlib import Path
+import hashlib, os, socket, subprocess, sys
+
+DIGEST = "0ee52b2647a71aa2b50bed45a1af0fa0274f76a0a1d44c429db2999c6d68cd10"
+LIVE = ["python3", "-B", "-m", "tools.live", "--with-native"]
+
+def setup():
+    try:
+        socket.socket()
+    except PermissionError:
+        pass
+    else:
+        sys.exit("Use external network isolation")
+    tools = Path(sys.argv[1]).resolve() / "llvm/usr"
+    os.environ.update(LLVM="18", PATH=f"{tools}/bin:/usr/bin:/bin",
+                      LD_LIBRARY_PATH=str(tools/"lib/x86_64-linux-gnu"))
+    return Path("build/paired").resolve()
+
+def summary(out, counts):
+    suites = {"tests/observer.c":(388,0,0), "Python":(27,0,0), "tests/live.cpp":counts}
+    tag = "Overall" if counts else "Overall (known counts only)"
+    total = tuple(map(sum,zip(*(v for v in suites.values() if v))))
+    suites[tag] = total
+    for name, row in suites.items():
+        text = "%d passed, %d failed, %d not run" % row if row else "totals unavailable."
+        assert out.count(name + ": " + text) == 1, name
+    return total
+
+if __name__ == "__main__":
+    trial = setup()
+    result = subprocess.run(LIVE, cwd=trial, capture_output=True, text=True)
+    result.check_returncode()
+    out = result.stdout
+    assert out.count("passed 18 trials") == out.count("passed 18 paired synthetic turns") == 2
+    assert out.count("[trinity-ai]") == 32 and DIGEST in out
+    assert hashlib.sha256((trial/"build/trinity_ai.nrm").read_bytes()).hexdigest() == DIGEST
+    print("clean",result.returncode,summary(out,(72,0,0)),DIGEST)
