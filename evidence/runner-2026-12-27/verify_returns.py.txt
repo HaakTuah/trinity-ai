@@ -1,0 +1,148 @@
+"""Offline comparison of #26 v3 and v4. Run through the supplied offline guard."""
+import hashlib
+import io
+import os
+import resource
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+BASE = "fe04a9a4dcea7472159353ccff6d298c3c0b5aed"
+BUILD = Path.cwd() / "build"
+DIGEST = {
+    "proposal-26-fe04a9a4-v3.patch": "727e9911419027913bee4831bd6c969107ff89c374a65f33f6197fb65603646e",
+    "proposal-26-fe04a9a4-v4.patch": "e5f4aeb9522045479655df9e99553b3c75674f91cdf6c5d4d130ea267a7ca5b5",
+    "test_zz_replay.py": "8237386066b3172109131c79b1ded132ab6552967b5aa4415085d31bc499b6eb",
+}
+
+UNEXECUTED = b"""import unittest
+
+class Example(unittest.TestCase):
+    async def test_async(self):
+        print("ASYNC ENTERED")
+        self.fail("unreached")
+
+    def test_generator(self):
+        print("GENERATOR ENTERED")
+        self.fail("unreached")
+        yield
+"""
+
+OTHER_RETURNS = b"""import unittest
+
+class Example(unittest.TestCase):
+    def test_returns_false(self):
+        print("BOOL ENTERED")
+        return False
+
+    async def test_async_generator(self):
+        print("GENERATOR ENTERED")
+        yield self.assertEqual(1, 2)
+"""
+
+CONTROL = b"""import unittest
+import warnings
+
+class Correct(unittest.IsolatedAsyncioTestCase):
+    async def test_awaited(self):
+        print("AWAITED")
+        self.assertEqual(2, 2)
+
+class Ordinary(unittest.TestCase):
+    def test_subtest(self):
+        with self.subTest(x=1):
+            print("SUBTEST")
+            self.assertTrue(True)
+        warnings.warn("unrelated project warning", DeprecationWarning)
+"""
+
+SKIP = b"""
+    def test_absent(self):
+        self.skipTest("absent control")
+"""
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def check(tmp):
+    try:
+        socket.socket()
+    except PermissionError:
+        pass
+    else:
+        raise SystemExit("Use offline.py to run the checks.")
+    require(subprocess.check_output(["git", "rev-parse", "HEAD"]).strip() == BASE.encode(), "Wrong base.")
+    require(not subprocess.check_output(["git", "status", "--porcelain", "-uall"]), "Use a clean checkout.")
+    files = {}
+    for name, digest in DIGEST.items():
+        path = BUILD / name
+        require(path.is_file() and not path.is_symlink(), "Supply " + name)
+        files[name] = path.read_bytes()
+        require(hashlib.sha256(files[name]).hexdigest() == digest, "Digest mismatch for " + name)
+    source = subprocess.check_output(["git", "archive", BASE, "--", "Makefile", "tools", "tests", "src"])
+    print("Python", sys.version.split()[0])
+    for version, n in (("v3", 19), ("v4", 20)):
+        tree = tmp / version
+        with tarfile.open(fileobj=io.BytesIO(source)) as archive:
+            archive.extractall(tree, filter="data")
+        patch = files[f"proposal-26-fe04a9a4-{version}.patch"]
+        applied = subprocess.check_output(["patch", "--batch", "-F0", "-p1"], input=patch, cwd=tree)
+        require(b"offset" not in applied, "Unexpected offset")
+        fixture = tree / "tests/test_zz_control.py"
+
+        def run(label, data, status, p, f=0, u=0, markers=(), mode=None, combined=False):
+            if data:
+                fixture.write_bytes(data)
+            env = dict(PATH=os.environ["PATH"], HOME=str(tmp), TMPDIR=str(tmp), LC_ALL="C.UTF-8")
+            if mode:
+                env["PYTHONWARNINGS"] = mode
+            cmd = (["python3", "-B", "-m", "tools.live", "--with-native", "--unprepared"]
+                   if combined else ["make", "test"])
+            proc = subprocess.run(cmd, cwd=tree, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=60)
+            title = f"{version} {label} {mode or 'default'}"
+            lines = proc.stdout.splitlines()
+            totals = [x for x in lines if x.startswith(("tests/observer.c:", "Python:", "Overall", "tests/live.cpp:"))]
+            expected = ["tests/observer.c: 388 passed, 0 failed, 0 not run",
+                        f"Python: {p} passed, {f} failed, {u} not run"]
+            if combined:
+                expected.append("tests/live.cpp: 0 passed, 0 failed, 36 not run")
+            expected.append(f"Overall: {388+p} passed, {f} failed, {u+36*combined} not run")
+            require(proc.returncode == status and totals == expected,
+                    f"{title}: unexpected exit {proc.returncode} or totals {totals}")
+            require(all(marker in proc.stdout for marker in markers), f"{title}: missing diagnostic")
+            require(not {"GENERATOR ENTERED", "ASYNC ENTERED", "LATE METHOD RAN"}.intersection(lines),
+                    f"{title}: unexpected body execution")
+            print(title, "exit", status, " | ".join(totals[1:]), flush=True)
+
+        run("clean", b"", 0, n)
+        for mode in (None, "ignore", "error"):
+            if version == "v3" and mode != "error":
+                run("unexecuted", UNEXECUTED, 0, n+2, mode=mode)
+            else:
+                run("unexecuted", UNEXECUTED, 2, n, 2, mode=mode,
+                    markers=("ERROR: test_async ", "ERROR: test_generator ", "DeprecationWarning:"))
+        if version == "v3":
+            run("other", OTHER_RETURNS, 0, n+2, markers=("BOOL ENTERED",))
+        else:
+            run("other", OTHER_RETURNS, 2, n, 2,
+                markers=("BOOL ENTERED", "ERROR: test_returns_false ", "ERROR: test_async_generator "))
+            run("unprepared", UNEXECUTED, 1, n, 2, combined=True,
+                markers=("ERROR: test_async ", "ERROR: test_generator ", "packaged hooks need"))
+            run("cleanup", files["test_zz_replay.py"], 2, n, 1, 2,
+                markers=("AssertionError: EARLY ASSERTION", "SystemExit: 0", "DELIBERATE SKIP"))
+        run("controls", CONTROL, 0, n+2, markers=("AWAITED", "SUBTEST"), mode="default")
+        run("skip", CONTROL + SKIP, 2, n+2, 0, 1, markers=("AWAITED", "SUBTEST", "absent control"))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        check(Path(tmp))
