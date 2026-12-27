@@ -1,0 +1,777 @@
+--- a/Makefile
++++ b/Makefile
+@@ -1,4 +1,4 @@
+-.PHONY: all setup test package
++.PHONY: all setup test native package
+ all: test
+ 
+ # Compile only against the observer's ABI declarations. No game headers needed.
+@@ -15,9 +15,11 @@
+ 	mkdir -p build
+ 
+ test: | build
++	python3 -B -m tools.results
++
++native: | build
+ 	$(CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 tests/observer.c -o build/test_observer
+ 	build/test_observer
+-	python3 -B -m unittest discover -s tests
+ 
+ package: | build
+ 	clang-$(LLVM) $(MIPS) -c src/observer.c -o build/observer.o
+--- a/checks/licences-audit.json
++++ b/checks/licences-audit.json
+@@ -67,6 +67,8 @@
+       "files": [
+         "tools/setup.py",
+         "tools/verify.py",
++        "tools/results.py",
++        "tests/test_results.py",
+         "tests/test_setup.py",
+         "tests/test_verify.py",
+         "tools/live.py",
+--- a/tests/automatic.hpp
++++ b/tests/automatic.hpp
+@@ -144,7 +144,11 @@
+     auto hooked = compile(guest, in);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
+-        for (auto t : turns) compare(rdram, base, plain, hooked, t);
++        for (auto t : turns) {
++            mark('>');
++            compare(rdram, base, plain, hooked, t);
++            mark('+');
++        }
+         for (size_t i = 0; i < code.size(); ++i) assert(BYTE(base + i) == code[i]);
+         assert(!mprotect(rdram + base, 4096, PROT_NONE));
+         printf("Automatic hooks at %08x passed %zu paired synthetic turns.\n", unsigned(addr), std::size(turns));
+--- a/tests/live.cpp
++++ b/tests/live.cpp
+@@ -55,16 +55,14 @@
+ 
+ // Each overlap is followed by a supported turn to check recovery.
+ static constexpr Trial turns[] = {
+-    {0, 0, 2, 1, 0, 128, 0, TRIPLE}, {0, 0, 2, 1, 0, 128, 1},
+-    {0, 0, 2, 1, 0, 128, 0, SIBLINGS}, {0, 1, 2, 1, 0, 128, 1},
+-    {1, 0, 2, 1, 0, 128, 1}, {1, 1, 2, 1, 0, 128, 1},
+-    {2, 0, 2, 1, 0, 128, 1}, {2, 1, 2, 1, 0, 128, 1},
+-    {3, 0, 2, 1, 0, 128, 1}, {3, 1, 2, 1, 0, 128, 1},
+-    {0, 0, 2, 0, 0, 128, 0}, {0, 0, 2, 1, 1, 128, 0},
+-    {0, 0, 1, 1, 0, 128, 0}, {0, 0, 3, 1, 0, 128, 0},
+-    {0, -1, 2, 1, 0, 128, 0}, {0, 2, 2, 1, 0, 128, 0},
+-    {0, 0, 2, 1, 0, 129, 0}, {0, 0, 2, 1, 0, 0, 0},
++#include "turns.inc"
+ };
++
++// Keep progress through an assertion failure without touching runtime output.
++static void mark(char event) {
++    static FILE *progress = fopen("progress", "wb");
++    assert(progress && fputc(event, progress) == event && !fflush(progress));
++}
+ 
+ static std::string record(Trial t) {
+     if (!t.expected) return {};
+@@ -143,7 +141,7 @@
+     return native;
+ }
+ 
+-constexpr int bases[] = {16 << 20, 18 << 20};
++constexpr int bases[] = {TEST_BASES};
+ static int32_t load_mod(uint8_t *rdram, int base, const std::vector<uint8_t> &code) {
+     assert(!mprotect(rdram + base, 4096, PROT_READ | PROT_WRITE));
+     memset(rdram + base, 0, 4096);
+@@ -211,9 +209,13 @@
+     assert(code.size() + section.bss_size < 4096);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
+-        for (auto t : turns) trial(rdram, t);
++        for (auto t : turns) {
++            mark('>');
++            trial(rdram, t);
++            mark('+');
++        }
+         assert(!mprotect(rdram + base, 4096, PROT_NONE));
+-        printf("Base %08x passed 8 CPU choices and 10 negative controls with protected game RAM.\n", unsigned(addr));
++        printf("Base %08x passed %zu trials with protected game RAM.\n", unsigned(addr), std::size(turns));
+     }
+     automatic::run(rdram, mod, native, code, addr);
+     munmap(rdram, RAM);
+--- /dev/null
++++ b/tests/test_results.py
+@@ -0,0 +1,165 @@
++"""#18: failures and incomplete checks must never count as passes."""
++
++import unittest
++from contextlib import redirect_stderr, redirect_stdout
++from io import StringIO
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from unittest.mock import patch
++
++from tools import live
++from tools.live import results
++
++
++class TestResults(unittest.TestCase):
++    def test_discovered_outcomes(self):
++        class Examples(unittest.TestCase):
++            def test_ok(self):
++                pass
++
++            def test_bad(self):
++                for i in range(2):
++                    with self.subTest(i=i):
++                        self.fail("broken")
++
++            def test_unavailable(self):
++                self.skipTest("absent")
++
++        output = StringIO()
++        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Examples)
++        counts, ok = results.python_cases(suite, output)
++        self.assertFalse(ok)
++        self.assertEqual(counts, results.Counts(1, 1, 1))
++        self.assertIn("absent", output.getvalue())
++        with redirect_stdout(output):
++            self.assertFalse(results.report({"C": results.Counts(3), "Python": counts}))
++            self.assertFalse(results.report({"Python": results.Counts(1, 0, 1)}))
++        self.assertIn("Overall: 4 passed, 1 failed, 1 not run", output.getvalue())
++
++    def test_skipped_teardown_keeps_method_count_but_fails_suite(self):
++        class Example(unittest.TestCase):
++            def test_ok(self):
++                pass
++
++            @classmethod
++            def tearDownClass(cls):
++                raise unittest.SkipTest("cleanup unavailable")
++
++        output = StringIO()
++        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Example)
++        counts, ok = results.python_cases(suite, output)
++        self.assertEqual(counts, results.Counts(1, 0, 0))
++        self.assertFalse(ok)
++        self.assertIn("fixture tearDownClass", output.getvalue())
++        self.assertIn("cleanup unavailable", output.getvalue())
++
++    def test_generator_method_cannot_pass_without_running(self):
++        class Example(unittest.TestCase):
++            def test_pairs(self):
++                yield self.assertEqual, 1, 2
++
++        output = StringIO()
++        suite = unittest.TestSuite([Example("test_pairs")])
++        self.assertEqual(results.python_cases(suite, output), (results.Counts(failed=1), False))
++        self.assertIn("test_pairs", output.getvalue())
++
++    def test_failure_with_test_case_data(self):
++        class Example(unittest.TestCase):
++            def runTest(self):
++                self.test_case = {"actual": 2}
++                self.assertEqual(self.test_case["actual"], 9)
++
++        output = StringIO()
++        self.assertEqual(results.python_cases(unittest.TestSuite([Example()]), output),
++                         (results.Counts(failed=1), False))
++        self.assertIn("2 != 9", output.getvalue())
++
++    def test_repeated_method_fails_once_per_invocation(self):
++        class Example(unittest.TestCase):
++            def runTest(self):
++                self.addCleanup(self.fail, "cleanup")
++                with self.subTest():
++                    self.fail("body")
++
++        case = Example()
++        suite = unittest.TestSuite([case, case, Example()])
++        self.assertEqual(results.python_cases(suite, StringIO()), (results.Counts(failed=3), False))
++
++    def test_fixture_exit_after_success_fails_suite(self):
++        class Example(unittest.TestCase):
++            def runTest(self):
++                pass
++
++            @classmethod
++            def tearDownClass(cls):
++                raise SystemExit(0)
++
++        output = StringIO()
++        self.assertEqual(results.python_cases(unittest.TestSuite([Example()]), output),
++                         (results.Counts(passed=1), False))
++        self.assertIn("tearDownClass", output.getvalue())
++
++    def test_discovery_exit_keeps_other_suites(self):
++        output = StringIO()
++        with patch.object(results.subprocess, "run") as run, \
++                patch.object(unittest.defaultTestLoader, "discover", side_effect=SystemExit(0)), \
++                patch.object(live, "selected", return_value=2), \
++                patch("sys.argv", ["tools.live", "--with-native", "--unprepared"]), \
++                redirect_stdout(output), redirect_stderr(StringIO()):
++            run.return_value.stdout = "tests/observer.c: 1 passed, 0 failed, 0 not run\n"
++            run.return_value.returncode = 0
++            with self.assertRaisesRegex(SystemExit, "packaged hooks"):
++                live.main()
++        self.assertIn("Python: totals unavailable", output.getvalue())
++        self.assertIn("Overall (known counts only): 1 passed, 0 failed, 2 not run", output.getvalue())
++
++    def test_missing_c_output_keeps_python(self):
++        class Example(unittest.TestCase):
++            def runTest(self):
++                pass
++
++        for error in (FileNotFoundError("make"), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")):
++            suites = {}
++            suite = unittest.TestSuite([Example()])
++            with self.subTest(error=error), patch.object(results.subprocess, "run", side_effect=error), \
++                    patch.object(unittest.defaultTestLoader, "discover", return_value=suite), \
++                    redirect_stdout(StringIO()):
++                self.assertFalse(results.native(suites))
++                self.assertEqual(suites, {"tests/observer.c": None, "Python": results.Counts(passed=1)})
++
++    def test_unknown_turn_count_keeps_native_totals(self):
++        def native(suites):
++            suites["Python"] = results.Counts(passed=3)
++            return True
++
++        with TemporaryDirectory(dir="build") as tmp, patch.object(results, "native", native), \
++                patch("sys.argv", ["tools.live", "--with-native", "--unprepared"]):
++            turns = Path(tmp) / "turns.inc"
++            for data in (None, b"// trial\n{1}\n", b"\xff"):
++                with self.subTest(data=data), patch.object(live, "Path", return_value=turns), \
++                        redirect_stdout(StringIO()) as output:
++                    if data is not None:
++                        turns.write_bytes(data)
++                    with self.assertRaisesRegex(SystemExit, r"Mend: .*tests/turns\.inc"):
++                        live.main()
++                    self.assertIn("tests/live.cpp: totals unavailable", output.getvalue())
++                    self.assertIn("Overall (known counts only): 3 passed, 0 failed, 0 not run", output.getvalue())
++
++    def test_interrupted_and_invalid_trials(self):
++        counts = results.Counts(unrun=4)
++        live.progress(counts, b">+>")
++        self.assertEqual(counts, results.Counts(1, 1, 2))
++        for malformed in (b"+", b">>>", b">+>+", b"?"):
++            with self.subTest(malformed=malformed), self.assertRaises(SystemExit):
++                live.progress(results.Counts(unrun=1), malformed)
++
++    def test_missing_input_stays_offline(self):
++        output = StringIO()
++        with TemporaryDirectory(dir="build") as tmp, patch.object(live, "CACHE", Path(tmp)), \
++                patch.object(live, "fetch", side_effect=AssertionError("unexpected download")), \
++                patch("sys.argv", ["tools.live"]), redirect_stdout(output):
++            with self.assertRaisesRegex(SystemExit, "Invalid build input") as rejected:
++                live.main()
++        self.assertRegex(str(rejected.exception),
++                         r"Remove only the bad cache entry.*make setup.*python3 -B -m tools\.live --prepare.*retry")
++        self.assertIn(f"Overall: 0 passed, 0 failed, {live.selected()} not run", output.getvalue())
+--- /dev/null
++++ b/tests/turns.inc
+@@ -0,0 +1,19 @@
++// Report each supported CPU choice once and stay silent on invalid or overlapping calls.
++{0, 0, 2, 1, 0, 128, 0, TRIPLE},
++{0, 0, 2, 1, 0, 128, 1},
++{0, 0, 2, 1, 0, 128, 0, SIBLINGS},
++{0, 1, 2, 1, 0, 128, 1},
++{1, 0, 2, 1, 0, 128, 1},
++{1, 1, 2, 1, 0, 128, 1},
++{2, 0, 2, 1, 0, 128, 1},
++{2, 1, 2, 1, 0, 128, 1},
++{3, 0, 2, 1, 0, 128, 1},
++{3, 1, 2, 1, 0, 128, 1},
++{0, 0, 2, 0, 0, 128, 0},
++{0, 0, 2, 1, 1, 128, 0},
++{0, 0, 1, 1, 0, 128, 0},
++{0, 0, 3, 1, 0, 128, 0},
++{0, -1, 2, 1, 0, 128, 0},
++{0, 2, 2, 1, 0, 128, 0},
++{0, 0, 2, 1, 0, 129, 0},
++{0, 0, 2, 1, 0, 0, 0},
+--- a/tools/live.py
++++ b/tools/live.py
+@@ -2,6 +2,7 @@
+ # Last line: yes
+ # Done: Run only the fresh package matching this build's digest and verified test inputs.
+ 
++import argparse
+ import hashlib
+ import io
+ import re
+@@ -13,7 +14,8 @@
+ from tempfile import TemporaryDirectory
+ from zipfile import ZipFile
+ 
+-from tools.setup import BUILD, CACHE, SOURCES, fetch
++from tools import results
++from tools.setup import BUILD, CACHE, SOURCES, TABLES, check, fetch
+ from tools.verify import NAME
+ 
+ PATCH = "6070a3b68948a3f97ad633fc0e9c5c08225ba064"
+@@ -29,12 +31,34 @@
+     "zherczeg/sljit": ("f6326087b3404efb07c6d3deed97b3c3b8098c0c", 416563,
+         "3a8752f14e4c1c347a95155cc9f879e58be495a41e196e4e655f76c8cd1714ea"),
+ }
++BASES = (16 << 20, 18 << 20)
++
++
++def inputs(prepare=False):
++    for name, expected in TABLES.items():
++        check(CACHE / name, *expected)
++    for name, expected in RUNTIME_FILES.items():
++        path = CACHE / ("runtime-" + Path(name).name)
++        if prepare:
++            fetch(f"https://raw.githubusercontent.com/N64Recomp/N64ModernRuntime/{RUNTIME}/{name}", path, *expected)
++        else:
++            check(path, *expected)
++    for repo, (pin, size, digest) in (SOURCES | EXTRA).items():
++        path = CACHE / (repo.split("/")[1] + ".tar.gz")
++        if prepare and repo in EXTRA:
++            fetch(f"https://codeload.github.com/{repo}/tar.gz/{pin}", path, size, digest)
++        else:
++            check(path, size, digest)
++    patch = CACHE / "N64Recomp.patch"
++    expected_patch = (50303, "644e1ebe6d92d1220b0f99e0f45a366cfe8111eef18780cd0322783ddf893164")
++    if prepare:
++        fetch(f"https://raw.githubusercontent.com/n64hub/N64Recomp-browser/{PATCH}/patches/N64Recomp.patch",
++              patch, *expected_patch)
++    else:
++        check(patch, *expected_patch)
+ 
+ 
+ def runtime(work):
+-    for name, expected in RUNTIME_FILES.items():
+-        url = f"https://raw.githubusercontent.com/N64Recomp/N64ModernRuntime/{RUNTIME}/{name}"
+-        fetch(url, CACHE / ("runtime-" + Path(name).name), *expected)
+     # Exact pinned definitions for one native mod. Exclude platform headers,
+     # unrelated functions, mod sorting and registration of other exports.
+     hooks = (CACHE / "runtime-mod_hooks.cpp").read_bytes().splitlines(True)
+@@ -44,20 +68,17 @@
+ 
+ def sources(work):
+     runtime(work)
+-    for repo, (pin, size, digest) in (SOURCES | EXTRA).items():
++    for repo in SOURCES | EXTRA:
+         if repo == "serge1/ELFIO":
+             continue
+         name = repo.split("/")[1]
+         path = CACHE / (name + ".tar.gz")
+-        fetch(f"https://codeload.github.com/{repo}/tar.gz/{pin}", path, size, digest)
+         with tarfile.open(path) as archive:
+             for item in archive:
+                 if item.isfile():
+                     item.name = item.name.split("/", 1)[1]
+                     archive.extract(item, work / name, filter="data")
+     patch = CACHE / "N64Recomp.patch"
+-    fetch(f"https://raw.githubusercontent.com/n64hub/N64Recomp-browser/{PATCH}/patches/N64Recomp.patch",
+-          patch, 50303, "644e1ebe6d92d1220b0f99e0f45a366cfe8111eef18780cd0322783ddf893164")
+     subprocess.run(["patch", "--batch", "-F0", "-p1", "-i", patch.resolve()], cwd=work / "N64Recomp", check=True)
+ 
+ 
+@@ -76,6 +97,8 @@
+         compiler = ["gcc", "-std=gnu17"] if path.endswith(".c") else [
+             "g++", "-std=c++20", "-include", "cstdlib", "-include", "cstring",
+             "-include", "cstdint", "-include", "algorithm"]
++        if path.endswith("/tests/live.cpp"):
++            compiler.append("-DTEST_BASES=" + ",".join(map(str, BASES)))
+         subprocess.run([*compiler, "-I.", "-IN64Recomp/include", "-Irabbitizer/include", "-Irabbitizer/cplusplus/include",
+                         "-Irabbitizer/tables", "-Isljit/sljit_src", "-Ifmt/include", "-Itomlplusplus/include",
+                         "-c", path, "-o", obj], cwd=work, check=True)
+@@ -85,7 +108,28 @@
+         subprocess.run(["g++", *pool.map(build, enumerate(units)), "-o", "live"], cwd=work, check=True)
+ 
+ 
+-def main():
++def selected():
++    try:
++        rows = Path("tests/turns.inc").read_text(encoding="utf-8").splitlines()
++    except (OSError, UnicodeDecodeError) as error:
++        raise SystemExit("Unreadable turn list. Mend: Restore tests/turns.inc as readable UTF-8.") from error
++    if (len(rows) < 2 or not re.fullmatch(r"// \S.*", rows[0])
++            or not all(re.fullmatch(r"\{[^{}]+\},", row) for row in rows[1:])):
++        raise SystemExit("Invalid turn list. Mend: Use a // header then one trial per line in tests/turns.inc.")
++    # Each turn at each base has one direct trial and one paired comparison.
++    return (len(rows) - 1) * len(BASES) * 2
++
++
++def progress(counts, events):
++    if not re.fullmatch(rb"(?:>\+)*>?", events) or events.count(b">") > counts.unrun:
++        raise SystemExit("Invalid trial progress. Mend: Check the markers in tests/live.cpp.")
++    counts.passed = events.count(b"+")
++    counts.failed = int(events.endswith(b">"))
++    counts.unrun -= counts.passed + counts.failed
++
++
++def run(counts):
++    inputs()
+     result = subprocess.check_output(["make", "--no-print-directory", "package"], text=True)
+     package = (BUILD / NAME).read_bytes()
+     receipt = f"{hashlib.sha256(package).hexdigest()}  {BUILD / NAME}"
+@@ -100,12 +144,42 @@
+                 (work / name).write_bytes(archive.read(name))
+         sources(work)
+         compile_test(work)
+-        # A seekable stream allows the test to check the exact runtime output per turn.
+-        with (work / "records").open("w+b") as output:
+-            subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()],
+-                           stdout=output, cwd=work, check=True)
+-            output.seek(0)
+-            sys.stdout.buffer.write(output.read())
++        try:
++            # A seekable stream allows the test to check the exact runtime output per turn.
++            with (work / "records").open("w+b") as output:
++                subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()],
++                               stdout=output, cwd=work, check=True)
++                output.seek(0)
++                sys.stdout.buffer.write(output.read())
++        finally:
++            events = work / "progress"
++            if events.exists():
++                progress(counts, events.read_bytes())
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--prepare", action="store_true", help="fetch and verify test inputs after make setup")
++    parser.add_argument("--unprepared", action="store_true", help="report blocked trials and fail after setup failure")
++    parser.add_argument("--with-native", action="store_true", help="include make test in the offline run")
++    args = parser.parse_args()
++    if args.prepare:
++        if args.unprepared or args.with_native:
++            parser.error("preparation and offline checks must run separately")
++        inputs(prepare=True)
++        return
++    suites = {}
++    ok = not args.with_native or results.native(suites)
++    suites["tests/live.cpp"] = None
++    try:
++        suites["tests/live.cpp"] = counts = results.Counts(unrun=selected())
++        if args.unprepared:
++            raise SystemExit("not run: packaged hooks need successful preparation. Mend: See docs/live.md.")
++        run(counts)
++    finally:
++        complete = results.report(suites)
++    if not complete or not ok:
++        raise SystemExit("Incomplete checks. Mend: Inspect the failures and rerun all selected cases.")
+ 
+ 
+ if __name__ == "__main__":
+--- /dev/null
++++ b/tools/live.py.orig
+@@ -0,0 +1,182 @@
++"""Exercise the freshly compiled hooks through Trinity's pinned LiveRecomp."""
++# Last line: yes
++# Done: Run only the fresh package matching this build's digest and verified test inputs.
++
++import argparse
++import hashlib
++import io
++import re
++import subprocess
++import sys
++import tarfile
++from concurrent.futures import ThreadPoolExecutor
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from zipfile import ZipFile
++
++from tools import results
++from tools.setup import BUILD, CACHE, SOURCES, TABLES, check, fetch
++from tools.verify import NAME
++
++PATCH = "6070a3b68948a3f97ad633fc0e9c5c08225ba064"
++RUNTIME = "cdf5abbd5026fef5c364c676e4667c45e42b6863"
++RUNTIME_FILES = {
++    "COPYING": (35149, "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"),
++    "librecomp/src/mod_hooks.cpp": (5485, "698faa889634a61341a28e0df4db1a3a96e04f1e62c28771b32f1f6bf61e2830"),
++    "librecomp/src/print.cpp": (2006, "81824e664536a5653a4bca4b825154dc362d86dcac7156b775a5b58d40bdbf7f"),
++}
++EXTRA = {
++    "Decompollaborate/rabbitizer": ("e0d8003047938e2ec3697eaf8d61a84d11d17b43", 155079,
++        "088635b06542c6b0a237c85dadb53444aa4269b350e637cddaf86dee83d6a9e0"),
++    "zherczeg/sljit": ("f6326087b3404efb07c6d3deed97b3c3b8098c0c", 416563,
++        "3a8752f14e4c1c347a95155cc9f879e58be495a41e196e4e655f76c8cd1714ea"),
++}
++BASES = (16 << 20, 18 << 20)
++
++
++def inputs(prepare=False):
++    for name, expected in TABLES.items():
++        check(CACHE / name, *expected)
++    for name, expected in RUNTIME_FILES.items():
++        path = CACHE / ("runtime-" + Path(name).name)
++        if prepare:
++            fetch(f"https://raw.githubusercontent.com/N64Recomp/N64ModernRuntime/{RUNTIME}/{name}", path, *expected)
++        else:
++            check(path, *expected)
++    for repo, (pin, size, digest) in (SOURCES | EXTRA).items():
++        path = CACHE / (repo.split("/")[1] + ".tar.gz")
++        if prepare and repo in EXTRA:
++            fetch(f"https://codeload.github.com/{repo}/tar.gz/{pin}", path, size, digest)
++        else:
++            check(path, size, digest)
++    patch = CACHE / "N64Recomp.patch"
++    expected_patch = (50303, "644e1ebe6d92d1220b0f99e0f45a366cfe8111eef18780cd0322783ddf893164")
++    if prepare:
++        fetch(f"https://raw.githubusercontent.com/n64hub/N64Recomp-browser/{PATCH}/patches/N64Recomp.patch",
++              patch, *expected_patch)
++    else:
++        check(patch, *expected_patch)
++
++
++def runtime(work):
++    # Exact pinned definitions for one native mod. Exclude platform headers,
++    # unrelated functions, mod sorting and registration of other exports.
++    hooks = (CACHE / "runtime-mod_hooks.cpp").read_bytes().splitlines(True)
++    debug = (CACHE / "runtime-print.cpp").read_bytes().splitlines(True)
++    (work / "runtime.inc").write_bytes(b"".join(hooks[5:68] + hooks[95:98] + debug[31:46]))
++
++
++def sources(work):
++    runtime(work)
++    for repo in SOURCES | EXTRA:
++        if repo == "serge1/ELFIO":
++            continue
++        name = repo.split("/")[1]
++        path = CACHE / (name + ".tar.gz")
++        with tarfile.open(path) as archive:
++            for item in archive:
++                if item.isfile():
++                    item.name = item.name.split("/", 1)[1]
++                    archive.extract(item, work / name, filter="data")
++    patch = CACHE / "N64Recomp.patch"
++    subprocess.run(["patch", "--batch", "-F0", "-p1", "-i", patch.resolve()], cwd=work / "N64Recomp", check=True)
++
++
++def compile_test(work):
++    # Keep Rabbitizer's compilation units in sync with the pinned CMake target.
++    cmake = (work / "N64Recomp/CMakeLists.txt").read_text(encoding="utf-8")
++    units = re.findall(r'/lib/(rabbitizer/[^"]+\.(?:cpp|c))"', cmake)
++    units += ["sljit/sljit_src/sljitLir.c", "N64Recomp/LiveRecomp/live_generator.cpp",
++              "fmt/src/format.cc", "fmt/src/os.cc", str(Path("tests/live.cpp").resolve())]
++    units += [f"N64Recomp/src/{name}.cpp" for name in
++              ("analysis", "cgenerator", "config", "mod_symbols", "operations", "recompilation", "symbol_lists")]
++
++    def build(unit):
++        number, path = unit
++        obj = f"{number}.o"
++        compiler = ["gcc", "-std=gnu17"] if path.endswith(".c") else [
++            "g++", "-std=c++20", "-include", "cstdlib", "-include", "cstring",
++            "-include", "cstdint", "-include", "algorithm"]
++        if path.endswith("/tests/live.cpp"):
++            compiler.append("-DTEST_BASES=" + ",".join(map(str, BASES)))
++        subprocess.run([*compiler, "-I.", "-IN64Recomp/include", "-Irabbitizer/include", "-Irabbitizer/cplusplus/include",
++                        "-Irabbitizer/tables", "-Isljit/sljit_src", "-Ifmt/include", "-Itomlplusplus/include",
++                        "-c", path, "-o", obj], cwd=work, check=True)
++        return obj
++
++    with ThreadPoolExecutor(3) as pool:
++        subprocess.run(["g++", *pool.map(build, enumerate(units)), "-o", "live"], cwd=work, check=True)
++
++
++def selected():
++    rows = Path("tests/turns.inc").read_text(encoding="utf-8").splitlines()
++    if (len(rows) < 2 or not re.fullmatch(r"// \S.*", rows[0])
++            or not all(re.fullmatch(r"\{[^{}]+\},", row) for row in rows[1:])):
++        raise SystemExit("Invalid turn list. Mend: Use a // header then one trial per line in tests/turns.inc.")
++    # Each turn at each base has one direct trial and one paired comparison.
++    return (len(rows) - 1) * len(BASES) * 2
++
++
++def progress(counts, events):
++    if not re.fullmatch(rb"(?:>\+)*>?", events) or events.count(b">") > counts.unrun:
++        raise SystemExit("Invalid trial progress. Mend: Check the markers in tests/live.cpp.")
++    counts.passed = events.count(b"+")
++    counts.failed = int(events.endswith(b">"))
++    counts.unrun -= counts.passed + counts.failed
++
++
++def run(counts):
++    inputs()
++    result = subprocess.check_output(["make", "--no-print-directory", "package"], text=True)
++    package = (BUILD / NAME).read_bytes()
++    receipt = f"{hashlib.sha256(package).hexdigest()}  {BUILD / NAME}"
++    if not result.rstrip().endswith(receipt):
++        raise SystemExit("LiveRecomp package checksum mismatch. Mend: Stop concurrent builds and retry "
++                         "python3 -B -m tools.live in a private checkout.")
++    print(receipt, flush=True)
++    with TemporaryDirectory(dir=BUILD) as tmp:
++        work = Path(tmp)
++        with ZipFile(io.BytesIO(package)) as archive:
++            for name in ("mod_binary.bin", "mod_syms.bin"):
++                (work / name).write_bytes(archive.read(name))
++        sources(work)
++        compile_test(work)
++        try:
++            # A seekable stream allows the test to check the exact runtime output per turn.
++            with (work / "records").open("w+b") as output:
++                subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()],
++                               stdout=output, cwd=work, check=True)
++                output.seek(0)
++                sys.stdout.buffer.write(output.read())
++        finally:
++            events = work / "progress"
++            if events.exists():
++                progress(counts, events.read_bytes())
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--prepare", action="store_true", help="fetch and verify test inputs after make setup")
++    parser.add_argument("--unprepared", action="store_true", help="report blocked trials and fail after setup failure")
++    parser.add_argument("--with-native", action="store_true", help="include make test in the offline run")
++    args = parser.parse_args()
++    if args.prepare:
++        if args.unprepared or args.with_native:
++            parser.error("preparation and offline checks must run separately")
++        inputs(prepare=True)
++        return
++    suites = {}
++    ok = not args.with_native or results.native(suites)
++    suites["tests/live.cpp"] = counts = results.Counts(unrun=selected())
++    try:
++        if args.unprepared:
++            raise SystemExit("not run: packaged hooks need successful preparation. Mend: See docs/live.md.")
++        run(counts)
++    finally:
++        complete = results.report(suites)
++    if not complete or not ok:
++        raise SystemExit("Incomplete checks. Mend: Inspect the failures and rerun all selected cases.")
++
++
++if __name__ == "__main__":
++    main()
+--- /dev/null
++++ b/tools/results.py
+@@ -0,0 +1,121 @@
++"""Count native checks and discovered Python cases, including incomplete runs."""
++# Last line: yes
++# Done: Fail when any selected suite lacks a complete set of successful results.
++
++import re
++import subprocess
++import traceback
++import unittest
++import warnings
++from dataclasses import dataclass
++
++
++@dataclass
++class Counts:
++    passed: int = 0
++    failed: int = 0
++    unrun: int = 0
++
++    def show(self, name):
++        print(f"{name}: {self.passed} passed, {self.failed} failed, {self.unrun} not run", flush=True)
++
++
++def report(suites):
++    total = Counts()
++    for name, counts in suites.items():
++        if counts is None:
++            mend = {
++                "Python": "Check Python discovery and run make test.",
++                "tests/live.cpp": "Check tests/turns.inc and rerun the packaged checks.",
++            }.get(name, "Check the build and run make native.")
++            print(f"{name}: totals unavailable. Mend: {mend}")
++            continue
++        counts.show(name)
++        total.passed += counts.passed
++        total.failed += counts.failed
++        total.unrun += counts.unrun
++    if not any(counts is not None for counts in suites.values()):
++        print("Overall: totals unavailable.", flush=True)
++        return False
++    total.show("Overall (known counts only)" if None in suites.values() else "Overall")
++    return bool(suites) and all(c and c.passed and not c.failed and not c.unrun for c in suites.values())
++
++
++class Cases(unittest.TextTestResult):
++    passed = 0
++    failed = 0
++
++    def problems(self):
++        return len(self.failures) + len(self.errors) + len(self.expectedFailures) + len(self.unexpectedSuccesses)
++
++    def startTest(self, test):
++        super().startTest(test)
++        self.before = self.problems()
++
++    def stopTest(self, test):
++        # Multiple subtests and cleanups can fail in one invocation. Fixture
++        # errors happen outside these callbacks and still fail the suite.
++        if self.problems() > self.before:
++            self.failed += 1
++        super().stopTest(test)
++
++    def addSuccess(self, test):
++        super().addSuccess(test)
++        self.passed += 1
++
++    def addSkip(self, test, reason):
++        super().addSkip(test, reason)
++        fixture = "" if test.countTestCases() else "fixture "
++        self.stream.writeln(f"\nnot run: {fixture}{test} ({reason})")
++
++
++def python_cases(suite, stream=None):
++    selected = suite.countTestCases()
++    result = Cases(unittest.TextTestRunner(stream=stream).stream, True, 0)
++    try:
++        with warnings.catch_warnings():
++            # unittest.case warns on a non-None test return, including
++            # a generator or coroutine whose body it never executed.
++            warnings.filterwarnings("error", category=DeprecationWarning, module=r"unittest\.case$")
++            suite.run(result)
++    except (Exception, SystemExit):
++        traceback.print_exc(file=result.stream)
++        result.stream.writeln("Python suite aborted. Mend: Check the fixture or suite above and rerun make test.")
++        ok = False
++    else:
++        # A teardown can skip even after every method passed.
++        ok = result.wasSuccessful() and not result.skipped and result.passed == selected
++    result.printErrors()
++    result.printErrorList("EXPECTED FAILURE", result.expectedFailures)
++    return Counts(result.passed, result.failed, selected - result.passed - result.failed), ok
++
++
++def observer_cases():
++    try:
++        test = subprocess.run(["make", "--silent", "--no-print-directory", "native"], stdout=subprocess.PIPE, text=True)
++    except (OSError, UnicodeDecodeError) as error:
++        print(f"Cannot read native test output: {error}")
++        return None, False
++    match = re.fullmatch(r"tests/observer\.c: (\d+) passed, (\d+) failed, (\d+) not run\n", test.stdout)
++    if not match:
++        print(test.stdout)
++        return None, False
++    return Counts(*map(int, match.groups())), not test.returncode
++
++
++def native(suites):
++    suites["tests/observer.c"], c_ok = observer_cases()
++    try:
++        suites["Python"], ok = python_cases(unittest.defaultTestLoader.discover("tests"))
++    except (Exception, SystemExit):
++        # Discovery can exit before there is a suite to count.
++        traceback.print_exc()
++        suites["Python"] = None
++        return False
++    return c_ok and ok
++
++
++if __name__ == "__main__":
++    results = {}
++    success = native(results)
++    raise SystemExit(not (report(results) and success))
+--- a/tools/setup.py
++++ b/tools/setup.py
+@@ -34,7 +34,8 @@
+     if (path.is_symlink() or not path.is_file() or path.stat().st_size != size
+             or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
+         raise SystemExit(f"Invalid build input {path.name}. Mend: Verify its source and digest in tools/setup.py "
+-                         "or tools/live.py, remove only the bad cache entry and repeat the command.")
++                         "or tools/live.py. Remove only the bad cache entry and run make setup. "
++                         "For packaged tests run python3 -B -m tools.live --prepare before retrying.")
+ 
+ 
+ def fetch(url, path, size, digest):

@@ -1,0 +1,65 @@
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -146,4 +146,15 @@
+                     self.assertIn("Overall (known counts only): 3 passed, 0 failed, 0 not run", output.getvalue())
+ 
++    def test_invalid_progress_cannot_prove_unrun_count(self):
++        def damaged(counts):
++            live.progress(counts, b">+?")
++
++        with patch.object(live, "run", damaged), patch("sys.argv", ["tools.live"]), \
++                redirect_stdout(StringIO()) as output:
++            with self.assertRaisesRegex(SystemExit, "Invalid trial progress"):
++                live.main()
++        self.assertIn("tests/live.cpp: totals unavailable.", output.getvalue())
++        self.assertIn("Overall: totals unavailable.", output.getvalue())
++
+     def test_interrupted_and_invalid_trials(self):
+         counts = results.Counts(unrun=4)
+--- a/tools/live.py
++++ b/tools/live.py
+@@ -121,7 +121,11 @@
+ 
+ 
++class InvalidProgress(SystemExit):
++    """No trustworthy packaged totals survived."""
++
++
+ def progress(counts, events):
+     if not re.fullmatch(rb"(?:>\+)*>?", events) or events.count(b">") > counts.unrun:
+-        raise SystemExit("Invalid trial progress. Mend: Check the markers in tests/live.cpp.")
++        raise InvalidProgress("Invalid trial progress. Mend: Check the markers in tests/live.cpp.")
+     counts.passed = events.count(b"+")
+     counts.failed = int(events.endswith(b">"))
+@@ -154,6 +158,12 @@
+         finally:
+             events = work / "progress"
+-            if events.exists():
+-                progress(counts, events.read_bytes())
++            try:
++                data = events.read_bytes()
++            except FileNotFoundError:
++                pass  # The process may fail before entering the first trial.
++            except OSError as error:
++                raise InvalidProgress("Unreadable trial progress. Mend: Check the build directory.") from error
++            else:
++                progress(counts, data)
+ 
+ 
+@@ -177,4 +187,7 @@
+             raise SystemExit("not run: packaged hooks need successful preparation. Mend: See docs/live.md.")
+         run(counts)
++    except InvalidProgress:
++        suites["tests/live.cpp"] = None
++        raise
+     finally:
+         complete = results.report(suites)
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -27,5 +27,5 @@
+             mend = {
+                 "Python": "Check Python discovery and run make test.",
+-                "tests/live.cpp": "Check tests/turns.inc and rerun the packaged checks.",
++                "tests/live.cpp": "Check the turn list and progress markers, then rerun the packaged checks.",
+             }.get(name, "Check the build and run make native.")
+             print(f"{name}: totals unavailable. Mend: {mend}")
