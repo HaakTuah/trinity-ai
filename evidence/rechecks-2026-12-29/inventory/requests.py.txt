@@ -1,0 +1,102 @@
+"""#20. Match every setup and live fetch argument and its frequency offline."""
+import hashlib, os, re, socket, subprocess, sys
+from collections import Counter
+from contextlib import chdir
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
+if not __debug__:
+    sys.exit("Enable Python assertions")
+try:
+    socket.socket().close()
+except PermissionError:
+    pass
+else:
+    sys.exit("Require externally denied sockets")
+
+pr, *fault = sys.argv[1:]
+if fault and (pr != "16" or fault not in (["parent"], ["repeat"])):
+    sys.exit("Use 16 [parent|repeat] or 26")
+head, mp3 = {
+    "16": ("b4e52f65143d5ae920364cff91db03074d42e219", "a81185b6300418ba51a88c64770a8241353b7379"),
+    "26": ("fe04a9a4dcea7472159353ccff6d298c3c0b5aed", "48c65bec0db46eff507587474e1918a7e0d1d8c6"),
+}[pr]
+
+def blob(commit, path):
+    return subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob", f"{commit}:{path}"])
+
+pins = blob("19cf1662a2dddee432d50a5951613917991729ab",
+            "evidence/rechecks-2026-12-27/paired/inputs.sha256.txt")
+assert hashlib.sha256(pins).hexdigest() == "f89a0e6e3f217bf12d6ca3f3b86bba2bc851674d258b6af01ccadf10094f9911"
+digests = {Path(path): sha for sha, path in map(str.split, pins.decode().splitlines())}
+expected = []
+for line in Path(__file__).with_name("sources.txt").read_text().splitlines()[1:]:
+    first, second, size, name, url = line.split()
+    path = Path("build/cache") / name
+    sha = digests.pop(path)
+    for phase in (first if pr == "16" else second).replace("-", ""):
+        expected.append((phase, url.format(mp3=mp3), path, int(size), sha))
+assert not digests
+
+def observe():
+    from tools import setup, live
+    with (patch.object(setup, "fetch") as pack, patch.object(live, "fetch") as test,
+          patch("tarfile.open"), patch("subprocess.run"), patch.object(Path, "replace"),
+          patch.object(setup, "print", create=True)):
+        if pr == "16":
+            with patch.object(setup, "fetch_tables", wraps=setup.fetch_tables) as tables:
+                setup.setup()
+                tables.assert_called_once_with()
+            with patch.object(Path, "read_bytes", return_value=b""), patch.object(Path, "write_bytes"):
+                live.sources(Path.cwd())
+        else:
+            setup.setup()
+            live.sources(Path.cwd())  # Old recipe omits all three live fetches.
+            test.assert_not_called()
+            with patch.object(live, "check") as checked:
+                live.inputs(prepare=True)
+            checked_inputs = Counter(c.args for c in checked.call_args_list)
+            assert checked_inputs == Counter(r[2:] for r in expected if r[0] == "S")
+        return [(tag, *c.args) for tag, spy in (("S", pack), ("L", test)) for c in spy.call_args_list]
+
+with TemporaryDirectory(dir="build") as tmp:
+    root = Path(tmp).resolve()
+    (root / "tools").mkdir()
+    declared = []
+    for name in ["setup", "live", "verify"] + (["results"] if pr == "26" else []):
+        data = blob(head, f"tools/{name}.py")
+        if name == "live" and fault:  # Only in the disposable #16 driver.
+            if fault == ["parent"]:
+                old, new = b"/patches/N64Recomp.patch", b"/other/N64Recomp.patch"
+            else:
+                old = b'        name = repo.split("/")'
+                new = (b'        if repo == "fmtlib/fmt":\n'
+                       b'            repo = "marzer/tomlplusplus"\n'
+                       b'            pin, size, digest = SOURCES[repo]\n' + old)
+            assert data.count(old) == 1
+            data = data.replace(old, new)
+        (root / "tools" / (name + ".py")).write_bytes(data)
+        if name in ("setup", "live"):
+            declared.extend(re.findall(r"\b[0-9a-f]{64}\b", data.decode()))
+    sys.path.insert(0, str(root))
+    with chdir(root):
+        calls = observe()
+
+wanted = Counter(expected)
+seen = Counter(calls)
+if fault:
+    assert len(calls) == len(expected)
+if fault == ["repeat"]:
+    assert set(r[1:] for r in calls) == set(r[1:] for r in expected)
+if seen != wanted:
+    print("Missing", wanted - seen, "extra", seen - wanted, file=sys.stderr)
+    sys.exit(1)
+unique = {path: (size, sha) for _, _, path, size, sha in calls}
+assert Counter(declared) == Counter(sha for _, sha in unique.values())
+
+for row in calls:
+    print(*row)
+print("#" + pr, Counter(r[0] for r in calls), len(calls), "calls,", len(unique), "files,",
+      sum(size for size, _ in unique.values()), "declared bytes")

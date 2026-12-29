@@ -1,0 +1,83 @@
+"""Disposable #16 + archived move + completion: compare the row with actual guest inputs."""
+import os, signal, subprocess, sys
+from contextlib import chdir, nullcontext
+from tempfile import TemporaryDirectory
+from pathlib import Path
+sys.path.insert(0,str(Path.cwd()))
+from tools import live
+
+def one(p,old,new):
+    data=p.read_text()
+    assert data.count(old)==1
+    p.write_text(data.replace(old,new))
+
+def challenge(root,readback):
+    test=root/"tests"
+    test.mkdir()
+    for name in ['live.cpp','automatic.hpp','guest.hpp','completion.hpp']:
+        (test/name).write_bytes((Path('tests')/name).read_bytes())
+    one(test/'live.cpp','#include "completion.hpp"', '''#include "completion.hpp"
+static const std::string variant = std::getenv("VARIANT");
+static int changed = 0;''')
+    one(test/'live.cpp','invoke(select_arrow, rdram, pick);','''if (variant == "skip-direct-select" && !cpu) ++changed;
+    else invoke(select_arrow, rdram, pick);''')
+    one(test/'live.cpp','munmap(rdram, RAM);','''if (variant != "clean") assert(changed == 2);
+    munmap(rdram, RAM);''')
+    auto=test/"automatic.hpp"
+    one(auto,'prepare(rdram, t);','''if (variant == "other-board" && base == (18<<20) && !t.cpu && !fork) {
+            prepare(rdram, turns[11]);
+            assert(BYTE(SYS+1)==1 && BYTE(player+4)==1);
+            ++changed;
+        } else prepare(rdram, t);''')
+    one(auto,'pair({0, pick, 2, 0, 0, 128, 0}, &human);','''bool alternate = variant == "wrong-table" && base == (18<<20);
+            if (alternate) ++changed;
+            pair({0, pick, 2, 0, 0, 128, 0}, alternate ? &next : &human);''')
+    one(auto,'auto old_chain =','''if (variant == "space" && fork && !t.cpu && t.pick == 1)
+            BYTE(player + 0x12) = BYTE(links + 2*t.pick + 1);
+        auto old_chain =''')
+    if readback:
+        one(test/'live.cpp','static int changed = 0;','''static int changed = 0;
+static void check_input(uint8_t *rdram, Trial t) {
+    assert(BYTE(SYS + 1) == t.board && BYTE(SYS + 0x4F) == t.tag);
+    assert(BYTE(SYS + 0xF) == t.seat && (BYTE(PLAYERS + 0x38 * t.seat + 4) & 1) == t.cpu);
+}''')
+        one(test/'live.cpp','saved = ctx;', 'if (function == select_arrow) ++selectors; saved = ctx;')
+        one(test/'live.cpp','static int calls, logs;', 'static int calls, logs, selectors;')
+        one(test/'live.cpp','calls = logs = 0;', 'calls = logs = selectors = 0;')
+        one(test/'live.cpp','invoke(start, rdram);\n    if (overlap', 'check_input(rdram,t); invoke(start, rdram);\n    if (overlap')
+        one(test/'live.cpp','evidence::at(addr).direct.finished(t);', 'assert(selectors == 1); evidence::at(addr).direct.finished(t);')
+        one(auto,'active.at(index.at(OUTER))(rdram, &ctx);','''check_input(rdram,t);
+        assert(BYTE(SYS + 3)==(fork ? (t.cpu ? 12 : 8) : 3));
+        assert(BYTE(player + 0x0F)==(fork ? (t.cpu ? 67 : 73) : 10));
+        assert(BYTE(player + 0x10)==(fork ? (t.cpu ? 23 : 1) : 7));
+        active.at(index.at(OUTER))(rdram, &ctx);''')
+    work=root/"jit"
+    work.mkdir()
+    compile=live.compile_test
+    def build(path):
+        with chdir(root):
+            compile(path)
+    live.compile_test=build
+    live.TemporaryDirectory=lambda **kw:nullcontext(work)
+    os.environ['VARIANT']='clean'
+    live.main()
+    ref=(work/'records').read_bytes()
+    assert ref.count(b'[trinity-ai]')==40
+    assert Path('build/results').read_bytes().endswith(ref)
+    for mode in ['other-board','wrong-table','skip-direct-select','space']:
+        with (work/'records').open('w+b') as output:
+            rc=subprocess.run(['./live',(live.CACHE/'marioparty3.us.syms.toml').resolve()],
+               cwd=work, stdout=output, stderr=subprocess.PIPE,env=dict(os.environ,VARIANT=mode),timeout=60)
+            output.seek(0)
+            if readback or mode=='space':
+                expect = {'space':b'old_space','other-board':b't.board',
+                          'wrong-table':b'BYTE(SYS + 3)','skip-direct-select':b'selectors == 1'}
+                assert rc.returncode==-signal.SIGABRT and expect[mode] in rc.stderr,(mode,rc.stderr)
+                print(mode, 'rejected as expected')
+            else:
+                assert rc.returncode==0 and output.read()==ref,(mode,rc.returncode,rc.stderr)
+                print(mode,'passed with identical stdout')
+
+assert __debug__ and sys.argv[1:] in (['completion'], ['readback'])
+with TemporaryDirectory(dir='build') as d:
+    challenge(Path(d).resolve(),sys.argv[1]=='readback')
