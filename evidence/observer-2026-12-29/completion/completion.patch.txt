@@ -1,0 +1,163 @@
+--- /dev/null
++++ b/tests/completion.hpp
+@@ -0,0 +1,65 @@
++// #10 requires the completed cases at each load, including the turn after each overlap.
++#include <array>
++#include <vector>
++
++namespace evidence {
++constexpr bool has(const auto &rows, Trial t) {
++    for (auto r : rows) if (r == t) return true;
++    return false;
++}
++constexpr bool covers(const auto &rows) {
++    for (int seat = 0; seat < 4; ++seat)
++        for (int pick = 0; pick < 2; ++pick)
++            if (!has(rows, {seat, pick, 2, 1, 0, 0x80, 1})) return false;
++    std::array<Trial, 10> controls;
++    controls.fill({0, 0, 2, 1, 0, 0x80, 0});
++    controls[0].cpu = 0;    controls[1].board = 1;
++    controls[2].arrows = 1; controls[3].arrows = 3;
++    controls[4].pick = -1;  controls[5].pick = 2;
++    controls[6].tag = 0x81; controls[7].tag = 0;
++    controls[8].overlap = TRIPLE; controls[9].overlap = SIBLINGS;
++    for (auto c : controls) if (!has(rows, c)) return false;
++    return true;
++}
++constexpr bool complete(const auto &rows) {
++    if (std::size(rows) != 18 || !covers(rows)) return false;
++    bool recovering = false;
++    for (auto t : rows) {
++        if (recovering && !t.expected) return false;
++        recovering = t.overlap != NONE;
++    }
++    return !recovering;
++}
++static_assert(complete(turns));
++
++struct Run {
++    std::vector<Trial> original;
++    int extra = 0;
++
++    void finished(Trial t, bool table = false) {
++        if (original.size() < 18) {
++            assert(!table);
++            original.push_back(t);
++        } else {
++            // Each arrow has a baseline CPU, a silent human, then a new CPU exit.
++            int cpu = extra % 3 != 1;
++            assert((t == Trial{0, extra / 3, 2, cpu, 0, 128, cpu}));
++            assert(table == (extra % 3 != 0));
++            ++extra;
++        }
++    }
++
++    void check(int expected_extra) const {
++        assert(complete(original));
++        assert(extra == expected_extra);
++    }
++};
++
++struct Load { Run direct, paired; };
++static std::array<Load, 2> loads;
++
++static Load &at(uint32_t address) {
++    assert(address == 0x81000000u || address == 0x81200000u);
++    return loads[address == 0x81200000u];
++}
++} // namespace evidence
+--- a/tests/live.cpp
++++ b/tests/live.cpp
+@@ -51,6 +51,7 @@
+ struct Trial {
+     int seat, pick, arrows, cpu, board, tag, expected;
+     Overlap overlap = NONE;
++    bool operator==(const Trial &) const = default;
+ };
+ 
+ // Each overlap is followed by a supported turn to check recovery.
+@@ -94,7 +95,9 @@
+     memcpy(rdram + SEED, &seed, 4);
+ }
+ 
+-static void trial(uint8_t *rdram, Trial t) {
++#include "completion.hpp"
++
++static void trial(uint8_t *rdram, Trial t, int32_t addr) {
+     auto [seat, pick, arrows, cpu, board, tag, expected, overlap] = t;
+     calls = logs = 0;
+     size_t player = PLAYERS + 0x38 * seat;
+@@ -128,6 +131,7 @@
+         assert(record(t) == output);
+         fputs(output, stdout);
+     }
++    evidence::at(addr).direct.finished(t);
+ }
+ 
+ static std::vector<uint8_t> read_bytes(const char *path) {
+@@ -215,10 +219,14 @@
+     assert(code.size() + section.bss_size < 4096);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
+-        for (auto t : turns) trial(rdram, t);
++        for (auto t : turns) trial(rdram, t, addr);
+         assert(!mprotect(rdram + base, 4096, PROT_NONE));
+         printf("Base %08x passed 8 CPU choices and 10 negative controls with protected game RAM.\n", unsigned(addr));
+     }
+     automatic::run(rdram, mod, native, code, addr);
++    for (const auto &load : evidence::loads) {
++        load.direct.check(0);
++        load.paired.check(6);
++    }
+     munmap(rdram, RAM);
+ }
+--- a/tests/automatic.hpp
++++ b/tests/automatic.hpp
+@@ -74,7 +74,9 @@
+     std::vector<uint8_t> game(GAME);
+     std::string want;
+     recomp_context control;
++    int completed = 0;
+     for (bool enabled : {false, true}) {
++        assert(completed == int(enabled));
+         assert(!mprotect(rdram + base, 4096, enabled ? PROT_READ | PROT_WRITE : PROT_NONE));
+         memset(rdram, 0, GAME);
+         memset(rdram + STACK - 4096, 0xcc, 4096);
+@@ -104,7 +106,10 @@
+         ctx.r10 = fork ? kseg + links : 0;
+         ctx.r15 = nest;
+         long mark = ftell(stdout);
++        // Both destination bytes must change in each run, even on silent turns.
++        auto old_chain = BYTE(player + 0x11), old_space = BYTE(player + 0x12);
+         active.at(index.at(OUTER))(rdram, &ctx);
++        assert(BYTE(player + 0x11) != old_chain && BYTE(player + 0x12) != old_space);
+         assert(jumps == calls);
+         assert(dispatches == (enabled ? hooks : ""));
+         if (fork) assert(ctx.r2 == 45 && ctx.r29 == kseg + STACK);
+@@ -134,7 +139,10 @@
+             assert(!memcmp(game.data(), rdram, GAME));
+             assert(!memcmp(&control, &ctx, sizeof ctx));
+         }
+-    }
++        ++completed;
++    }
++    assert(completed == 2);
++    evidence::at(0x80000000u + base).paired.finished(t, fork != nullptr);
+ }
+ 
+ static void run(uint8_t *rdram, const Context &mod, LiveGeneratorOutput &native,
+@@ -172,12 +180,14 @@
+     auto hooked = compile(guest, in);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
++        assert(unsigned(addr) == 0x80000000u + base);
+         size_t pairs = 0;
+         auto pair = [&](Trial t, const Fork *fork = nullptr) {
+             compare(rdram, base, plain, hooked, t, fork);
+             ++pairs;
+         };
+         for (auto t : turns) pair(t);
++        evidence::at(addr).paired.check(0); // Exclude the six additional calls.
+         const size_t original = pairs;
+         // Same player and arrow across a silent human. The previous line must fail.
+         const Fork human{8, 73, 1, {{95, 78}, {41, 92}}};

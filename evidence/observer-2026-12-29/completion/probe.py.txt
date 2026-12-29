@@ -1,0 +1,115 @@
+"""#10 fault probes. Run from the disposable checkout with the archived test proposal applied."""
+from contextlib import chdir, nullcontext
+import os
+from pathlib import Path
+import resource
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path.cwd()))
+from tools import live
+
+def inject(src, old, new):
+    if src.count(old) != 1:
+        raise RuntimeError(f'Expected one {old!r}')
+    return src.replace(old, new)
+
+def mutate(samples):
+    target = samples / 'tests'
+    target.mkdir()
+    for file in ('live.cpp', 'automatic.hpp', 'guest.hpp', 'completion.hpp'):
+        if Path('tests', file).exists():
+            (target/file).write_bytes(Path('tests', file).read_bytes())
+    code = (target/'live.cpp').read_text()
+    code = inject(code, '#include <bit>', '#include <array>\n#include <bit>')
+    code = inject(code, '#include "automatic.hpp"', '''
+static const std::string fault = std::getenv("FAULT");
+static auto schedule(bool direct, int base) {
+    auto rows = std::to_array(turns);
+    if (base == (18 << 20)) {
+        if (fault == (direct ? "direct" : "automatic")) rows[10] = rows[11];
+        if (fault == (direct ? "triple" : "siblings"))
+            std::rotate(rows.begin() + (direct ? 1 : 3), rows.begin() + 10, rows.begin() + 11);
+        if (fault == "allowed") std::swap(rows[1], rows[3]);
+    }
+    return rows;
+}
+
+#include "automatic.hpp"''')
+    code = inject(code, 'for (auto t : turns) trial(', 'for (auto t : schedule(true, base)) trial(')
+    (target/'live.cpp').write_text(code)
+
+    code = (target/'automatic.hpp').read_text()
+    code = inject(code, 'for (auto t : turns) pair(t);', 'for (auto t : schedule(false, base)) pair(t);')
+    code = inject(code, 'compare(rdram, base, plain, hooked, t, fork);', '''
+            if (!(fault == "missing" && base == (18 << 20) && !fork && !t.cpu))
+                compare(rdram, base, plain, hooked, t, fork);''')
+    code = inject(code, 'for (bool enabled : {false, true}) {', '''for (bool enabled : {false, true}) {
+        if (fault == "half" && base == (18 << 20) && !fork && !t.cpu && enabled) continue;''')
+    code = inject(code, 'ctx.r15 = nest;', '''ctx.r15 = nest;
+        bool selected = base == (18 << 20) && fork && t.cpu && t.pick == 1;
+        ctx.r12 = selected && (fault == "omit" || fault == "masked");
+        if (selected && (fault == "seed" || fault == "masked"))
+            BYTE(player + 0x11) = BYTE(links + 2*t.pick);''')
+    code = inject(code, 'const Fork next{', 'Fork next{')
+    code = inject(code, 'for (int pick : {0, 1}) {', '''if (fault == "links") std::swap(next.links[0], next.links[1]);
+        for (int pick : {0, 1}) {''')
+    (target/'automatic.hpp').write_text(code)
+
+    code = (target/'guest.hpp').read_text()
+    code = inject(code, 'emit(byte_store(8, 4, 0x11));', '''auto write_chain = jump_if_zero(12);
+    auto omit_chain = jump_if_zero(0);
+    here(write_chain);
+    emit(byte_store(8, 4, 0x11));
+    here(omit_chain);''')
+    (target/'guest.hpp').write_text(code)
+
+def run(samples, guarded):
+    mutate(samples)
+    work = samples / 'jit'
+    work.mkdir()
+    # Keep this fresh driver's native executable and exact package payloads for every case.
+    compile_test = live.compile_test
+    def compile_sample(directory):
+        with chdir(samples):
+            compile_test(directory)
+    live.compile_test = compile_sample
+    live.TemporaryDirectory = lambda **kw: nullcontext(work)
+    os.environ['FAULT'] = 'clean'
+    live.main()
+    reference = (work/'records').read_bytes()
+    assert reference.count(b'[trinity-ai]') == 40
+    for mode, failure in {
+        'allowed': '', 'links': '', 'direct': 'complete(original)', 'automatic': 'complete(original)',
+        'triple': 'complete(original)', 'siblings': 'complete(original)', 'missing': 'complete(original)',
+        'half': 'completed == 2', 'omit': 'old_chain' if guarded else 'chain == fork->links',
+        'seed': 'old_chain', 'masked': 'old_chain',
+    }.items():
+        with (work/'records').open('w+b') as stream:
+            result = subprocess.run(['./live', (live.CACHE/'marioparty3.us.syms.toml').resolve()],
+                cwd=work, stdout=stream, stderr=subprocess.PIPE, timeout=60,
+                env=dict(os.environ, FAULT=mode))
+            stream.seek(0)
+            output = stream.read()
+        if not guarded and mode != 'omit':
+            failure = ''
+        if failure:
+            assert result.returncode == -signal.SIGABRT and failure.encode() in result.stderr, (mode, result.returncode, result.stderr)
+        else:
+            assert result.returncode == 0 and output.count(b'[trinity-ai]') == 40, (mode, result.returncode, result.stderr)
+            if mode not in ('allowed', 'links'):
+                assert output == reference, mode
+            if mode == 'links':
+                def links(data):
+                    return [line.split(b"next=")[1] for line in data.splitlines() if b"turn=012 " in line]
+                exits = links(reference)
+                assert len(exits) == 4 and exits[0] != exits[1] and links(output) == exits[::-1]
+        print(mode, failure or ('same output' if output == reference else 'changed output'), flush=True)
+
+if __name__ == '__main__':
+    assert __debug__ and sys.argv[1:] in (['before'], ['after'])
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    with TemporaryDirectory(dir='build') as tmp:
+        run(Path(tmp).resolve(), sys.argv[1]=='after')
