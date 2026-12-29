@@ -1,0 +1,28 @@
+"""Compare SIGCHLD refusal across exec for a direct CLI and GNU Make."""
+import os, resource, socket, subprocess, sys, tempfile, shutil
+from pathlib import Path
+assert sys.platform == "linux" and __debug__ and os.geteuid() and not resource.getrlimit(resource.RLIMIT_CORE)[0]
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    raise SystemExit("External network denial required.")
+wrapper = '''import signal, os, sys
+signal.signal(signal.SIGCHLD, getattr(signal, sys.argv[1]))
+os.execvp(sys.argv[2],sys.argv[2:])'''
+with tempfile.TemporaryDirectory(dir="build/tmp") as scratch:
+    root=Path(scratch)/"copy"
+    shutil.copytree(sys.argv[1],root,ignore=shutil.ignore_patterns("build"))
+    (root/"build").mkdir()
+    fixture=root/"tests/observer.c"
+    text=fixture.read_text()
+    assert text.count("    return failed != 0;")==1
+    fixture.write_text(text.replace("    return failed != 0;",'    fprintf(stderr, "witness 23\\n"); return 23;'))
+    for mode in ["SIG_IGN","SIG_DFL"]:
+        for cmd in [["python3","-BS","-m","tools.results"],["make","-s","test"]]:
+            r=subprocess.run([sys.executable,"-IBS","-c",wrapper, mode,*cmd], cwd=root,
+                 text=True,capture_output=True,stdin=subprocess.DEVNULL,start_new_session=True,timeout=12)
+            print(mode, cmd[0], r.returncode, "witness", "witness 23" in r.stderr,
+                  "guard", "SIGCHLD" in r.stderr,"summary", r.stdout.splitlines()[-1])
+            print([line for line in r.stderr.splitlines() if "Error" in line or "SIGCHLD" in line][:3])

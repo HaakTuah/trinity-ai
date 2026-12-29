@@ -1,0 +1,36 @@
+"""#18. Observe the same standard library hook through each local driver."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from shutil import copyfile
+import subprocess
+import sys
+
+fixture = """from functools import partialmethod
+import unittest
+
+class Example(unittest.TestCase):
+    async def check(self, label):
+        print("entered hook")
+        self.fail(label)
+
+    {hook} = partialmethod(check, "cleanup assertion")
+
+    def test_body(self):
+        print("entered body")
+"""
+
+for arg in sys.argv[1:]:
+    tree = Path(arg)
+    for hook in ("setUp", "tearDown"):
+        with TemporaryDirectory(dir="build") as work:
+            dest = Path(work)
+            for path in ("tests/observer.c", "src/observer.c", "Makefile", "tools/results.py"):
+                (dest / path).parent.mkdir(exist_ok=True)
+                copyfile(tree / path, dest / path)
+            (dest / "tests/test_partial.py").write_text(fixture.format(hook=hook))
+            p = subprocess.run([sys.executable, "-BS", "-m", "tools.results"], cwd=dest,
+                               capture_output=True, text=True, timeout=15)
+            print(sys.version.split()[0], tree.name, hook, "exit", p.returncode,
+                  "warning", "was never awaited" in p.stderr, "remedy", "Mend: Use asyncSetUp" in p.stderr)
+            print(p.stdout.strip())
+            assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in p.stdout

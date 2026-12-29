@@ -1,0 +1,83 @@
+"""#18. Synchronize a final real packaged-child failure with SIGINT in a private Linux session."""
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+if sys.platform != "linux" or os.geteuid() == 0 or not __debug__:
+    sys.exit("Use unprivileged Linux with assertions enabled.")
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    sys.exit("External network denial required")
+
+DRIVER = '''
+from tools import live
+import os, subprocess
+leader = os.getpid()
+assert leader > 1 and leader == os.getsid(0) == os.getpgrp()
+assert os.getppid() == int(os.environ["SUPERVISOR"])
+os.environ["LEADER"] = str(leader)
+class Observer(subprocess.Popen):
+    def __exit__(self, *args):
+        try:
+            return super().__exit__(*args)
+        finally:
+            if self.args[0] == "./live":
+                print("reaped", self.returncode, flush=True)
+                try:
+                    os.waitpid(-1, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+                else:
+                    raise SystemExit("Unexpected remaining child")
+live.subprocess.Popen = Observer
+live.main()
+'''
+INJECT = r"""
+    const pid_t leader = getppid();
+    if (leader <= 1 || leader != getsid(0) || leader != getpgrp() ||
+        !getenv("LEADER") || leader != atoi(getenv("LEADER"))) return 91;
+    if (signal(SIGINT, [](int) { _exit(23); }) == SIG_ERR) return 92;
+    if (getppid() != leader || killpg(leader, SIGINT)) return 93;
+    return 94;
+"""
+
+with TemporaryDirectory(dir="build") as tmp:
+    root = Path(tmp) / "copy"
+    shutil.copytree(sys.argv[1], root, ignore=shutil.ignore_patterns("*.o", "*.elf", "*.nrm", "test_observer"))
+    fixture = root / "tests/live.cpp"
+    needle = "    munmap(rdram, RAM);"
+    original = fixture.read_text()
+    assert original.count(needle) == 1
+    fixture.write_text("#include <signal.h>\n#include <unistd.h>\n" + original.replace(needle, needle + INJECT))
+    env = {k: os.environ[k] for k in ("LLVM", "PATH", "LD_LIBRARY_PATH", "HOME", "TMPDIR")}
+    env["SUPERVISOR"] = str(os.getpid())
+    with subprocess.Popen([sys.executable, "-BS", "-c", DRIVER, "--with-native"], cwd=root, env=env,
+                          start_new_session=True, stdin=subprocess.DEVNULL, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            out, err = proc.communicate(timeout=150)
+        except subprocess.TimeoutExpired:
+            if proc.returncode is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            raise
+    try:
+        os.killpg(proc.pid, 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise SystemExit("Driver group still exists")
+    assert proc.returncode == -2, (proc.returncode, err[-900:])
+    for label, count in (("tests/observer.c", 388), ("Python", 27), ("tests/live.cpp", 72), ("Overall", 487)):
+        assert out.splitlines().count(f"{label}: {count} passed, 0 failed, 0 not run") == 1
+    assert out.splitlines().count("reaped 23") == 1
+    assert "KeyboardInterrupt" in err and "status 23" in err, err[-500:]
+    assert "[trinity-ai]" not in out
+    print("compiled post-check child 23, driver -2, 487 passes, both diagnostics, no records or remaining group")

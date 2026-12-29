@@ -1,0 +1,86 @@
+--- a/tools/live.py
++++ b/tools/live.py
+@@ -132,6 +132,25 @@
+     counts.unrun -= counts.passed + counts.failed
+ 
+ 
++def run_child(work, output):
++    command = ["./live", (CACHE / "marioparty3.us.syms.toml").resolve()]
++    with ThreadPoolExecutor(1) as pool, subprocess.Popen(command, stdout=output, cwd=work) as child:
++        try:
++            # A main-thread SIGINT can interrupt waitpid after reaping but before
++            # Python saves the status. Leave that wait to an uninterrupted worker.
++            status = pool.submit(child.wait).result()
++        except KeyboardInterrupt as interrupted:
++            try:
++                status = child.wait(timeout=0.25)  # Allow a foreground child to exit on SIGINT.
++            except subprocess.TimeoutExpired:
++                child.kill()
++                status = child.wait()
++            interrupted.add_note(f"Packaged child status {status} during interruption.")
++            raise
++        if status:
++            raise subprocess.CalledProcessError(status, command)
++
++
+ def run(counts):
+     inputs()
+     result = subprocess.check_output(["make", "--no-print-directory", "package"], text=True)
+@@ -153,8 +172,7 @@
+         try:
+             # A seekable stream allows the test to check the exact runtime output per turn.
+             with (work / "records").open("w+b") as output:
+-                subprocess.run(["./live", (CACHE / "marioparty3.us.syms.toml").resolve()],
+-                               stdout=output, cwd=work, check=True)
++                run_child(work, output)
+                 output.seek(0)
+                 sys.stdout.buffer.write(output.read())
+         except (subprocess.CalledProcessError, KeyboardInterrupt) as failure:
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -7,7 +7,7 @@
+ from io import BytesIO, StringIO
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+-from unittest.mock import patch
++from unittest.mock import MagicMock, patch
+ from zipfile import ZipFile
+ 
+ from tools import live
+@@ -244,19 +244,22 @@
+                 (0, b">+>+>", SystemExit, "2 passed, 1 failed, 1 not run"),
+                 (23, b">+>+>+>+", child_error, "4 passed, 0 failed, 0 not run"),
+             ):
+-                def child(command, *, cwd, check, stdout):
++                def child(command, *, cwd, stdout):
+                     self.assertTrue(stdout.seekable())
+-                    self.assertTrue(check)
++                    self.assertEqual(command, ["./live", (live.CACHE / "marioparty3.us.syms.toml").resolve()])
+                     if status is None:
+                         raise FileNotFoundError
+                     if data is not None:
+                         (cwd / "progress").write_bytes(data)
+-                    if status:
+-                        raise child_error(status, command)
++                    return process
++
++                process = MagicMock()
++                process.__enter__.return_value = process
++                process.wait.return_value = status
+ 
+                 with self.subTest(status=status, data=data), patch.object(live, "BUILD", Path(tmp)), \
+                         patch.object(live, "inputs"), patch.object(live, "sources"), patch.object(live, "compile_test"), \
+-                        patch.object(live, "selected", return_value=4), patch.object(live.subprocess, "run", child), \
++                        patch.object(live, "selected", return_value=4), patch.object(live.subprocess, "Popen", child), \
+                         patch.object(live.subprocess, "check_output", return_value=receipt), \
+                         patch("sys.argv", ["tools.live"]), redirect_stdout(StringIO()) as out, \
+                         patch.object(out, "buffer", BytesIO(), create=True), redirect_stderr(StringIO()) as err:
+@@ -264,6 +267,8 @@
+                         live.main()
+                     self.assertIn("tests/live.cpp: " + expected, out.getvalue())
+                     self.assertIn("Overall: " + expected, out.getvalue())
++                    if status is not None:
++                        process.wait.assert_called_once_with()
+                     if status:
+                         self.assertEqual(getattr(failure.exception, "returncode", None), status)
+                     if data == b">+?":

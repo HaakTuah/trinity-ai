@@ -1,0 +1,90 @@
+"""Trace the paired v9 + types experiment in a disposable, offline copy."""
+import re, socket, sys, tomllib
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import patch
+
+if not __debug__:
+    sys.exit("Enable assertions")
+try:
+    socket.socket().close()
+except PermissionError:
+    pass
+else:
+    sys.exit("Require externally denied sockets")
+
+def read(name, digest):
+    data = Path(name).read_bytes()
+    assert sha256(data).hexdigest() == digest
+    return data.decode()
+
+sources = read(sys.argv[1], "13380054a5e335f9412c9813c9b78201aee933d2e114408fbca31ba79ce63406")
+pins = read(sys.argv[2], "f89a0e6e3f217bf12d6ca3f3b86bba2bc851674d258b6af01ccadf10094f9911")
+setup_py = read("tools/setup.py", "fd912cbf6dc7e184ace4f25694f501159b791e85d40abd413c44de2d71fa2b06")
+live_py = read("tools/live.py", "d87464e4059957951e0a08e68668fa09d9207a086d9f3ae5919a995580aa6e2e")
+pin = "a81185b6300418ba51a88c64770a8241353b7379"
+old = "48c65bec0db46eff507587474e1918a7e0d1d8c6"
+digests = {Path(path): h for h, path in map(str.split, pins.splitlines())}
+assert Counter(re.findall(r"\b[0-9a-f]{64}\b", setup_py + live_py)) == Counter(digests.values())
+assert set(Path("build/cache").iterdir()) == digests.keys()
+setup_calls, prepare_calls = [], []
+for row in sources.splitlines()[1:]:
+    phase, _, size, name, url = row.split()
+    path = Path("build/cache") / name
+    item = (url.format(mp3=pin), path, int(size), digests.pop(path))
+    (setup_calls if "S" in phase else prepare_calls).append(item)
+assert not digests and len(setup_calls) == len(prepare_calls) == 6
+base = Counter(r[1:] for r in setup_calls)
+extra = Counter(r[1:] for r in prepare_calls)
+
+sys.path.insert(0, str(Path.cwd()))
+from tools import live, setup, verify
+verify.verify_inputs(tomllib.loads(Path("mod.toml").read_text())["inputs"])
+
+def calls(mock):
+    assert all(not c.kwargs for c in mock.call_args_list)
+    return Counter(c.args for c in mock.call_args_list)
+
+class BeforePackage(Exception):
+    pass
+
+for revision in (pin, old):
+    with (patch.object(setup, "MP3", revision),
+          patch.object(setup, "fetch_tables", wraps=setup.fetch_tables) as tables,
+          patch.object(setup, "fetch", wraps=setup.fetch) as pack,
+          patch.object(live, "fetch", wraps=live.fetch) as prep,
+          patch.object(setup, "check", wraps=setup.check) as fetched,
+          patch.object(live, "check", wraps=live.check) as direct,
+          patch("subprocess.run") as command, patch("tarfile.open"),
+          patch.object(Path, "replace"), patch.object(setup, "print", create=True)):
+        setup.setup()
+        tables.assert_called_once_with()
+        assert calls(fetched) == base and not direct.called and not prep.called
+        fetched.reset_mock()
+        with patch.object(sys, "argv", ["tools.live", "--prepare"]):
+            live.main()
+        assert calls(prep) == Counter(prepare_calls)
+        assert calls(direct) == base and calls(fetched) == extra
+        direct.reset_mock()
+        with patch("subprocess.check_output", side_effect=BeforePackage) as package:
+            try:
+                live.run(live.results.Counts(unrun=72))
+            except BeforePackage:
+                package.assert_called_once_with(["make", "--no-print-directory", "package"], text=True)
+            else:
+                raise AssertionError("Expected packaging boundary")
+        assert calls(direct) == base + extra
+        assert calls(fetched) == extra and calls(prep) == Counter(prepare_calls)
+        assert command.call_count == 1 and command.call_args.args[0][0] == "g++"
+        expected = Counter(setup_calls)
+        observed = calls(pack)
+        assert Counter(r[1:] for r in observed.elements()) == base
+        missing, added = expected - observed, observed - expected
+        if revision == pin:
+            assert observed == expected
+        else:
+            assert missing.total() == added.total() == 2
+            assert all(pin in url for url, *_ in missing)
+            assert Counter((url.replace(pin, old), *rest) for url, *rest in missing.elements()) == added
+        print(revision[:8], "verified 6/12/12, fetches 6/6/0, missing", missing.total(), "extra", added.total())

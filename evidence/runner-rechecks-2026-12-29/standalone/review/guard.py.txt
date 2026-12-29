@@ -1,0 +1,19 @@
+import ctypes as c, errno, os, resource, socket, sys
+assert os.getuid() and os.geteuid() and __debug__
+os.umask(0o077)
+resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+lib=c.CDLL('libseccomp.so.2')
+lib.seccomp_init.restype=c.c_void_p
+ctx=c.c_void_p(lib.seccomp_init(0x7fff0000))
+assert ctx.value
+for name in (b'socket',b'connect',b'io_uring_setup'):
+    nr=lib.seccomp_syscall_resolve_name(name)
+    assert nr>=0 and lib.seccomp_rule_add(ctx,0x50000|errno.EPERM,nr,0)==0
+assert lib.seccomp_load(ctx)==0
+for fam in (socket.AF_UNIX,socket.AF_INET,socket.AF_INET6):
+    try: socket.socket(fam)
+    except PermissionError as e: assert e.errno==errno.EPERM
+    else: raise SystemExit("No network isolation")
+libc=c.CDLL(None,use_errno=True)
+assert libc.connect(-1,None,0)==-1 and c.get_errno()==errno.EPERM
+os.execvp(sys.argv[1],sys.argv[1:])

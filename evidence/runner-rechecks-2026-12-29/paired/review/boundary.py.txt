@@ -1,0 +1,40 @@
+"""One controlled SIGINT immediately after the waiter returns a nonzero child status."""
+import os, resource, socket, subprocess, sys, tempfile
+from pathlib import Path
+
+if not __debug__ or sys.platform != "linux" or not os.geteuid() or resource.getrlimit(resource.RLIMIT_CORE)[0]:
+    sys.exit("Use unprivileged Linux with assertions and no core dumps.")
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    sys.exit("External network denial required.")
+
+driver = """
+import os, signal, sys
+from pathlib import Path
+from tools import live
+assert os.getpid() == os.getsid(0) == os.getpgrp() > 1
+assert os.getppid() == int(sys.argv[1])
+def interrupt(frame, event, arg):
+    if frame.f_code is live.run_child.__code__ and event == "line":
+        if frame.f_locals.get("status") == 23:
+            print("wait returned 23", flush=True)
+            os.kill(os.getpid(), signal.SIGINT)
+    return interrupt
+sys.settrace(interrupt)
+with open(os.devnull, "wb") as output:
+    live.run_child(Path(sys.argv[2]), output)
+"""
+with tempfile.TemporaryDirectory(dir="build") as tmp:
+    work = Path(tmp).resolve()
+    (work/"live").write_text("#!/bin/sh\nexit 23\n")
+    (work/"live").chmod(0o700)
+    r = subprocess.run([sys.executable, "-BS", "-c", driver, str(os.getpid()), work],
+                       cwd=sys.argv[1], start_new_session=True, timeout=6,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert r.stdout.strip() == "wait returned 23"
+    assert r.returncode == -2 and "KeyboardInterrupt" in r.stderr
+    assert "if status:" in r.stderr and "status 23" not in r.stderr
+    print(sys.version.split()[0], "wait returned 23, driver", r.returncode, "no child status in diagnostic")

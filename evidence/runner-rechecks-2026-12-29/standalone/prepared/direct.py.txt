@@ -1,0 +1,101 @@
+"""Standalone #26. Check declared fixture errors alongside a failed direct call."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+if not __debug__ or os.getuid() == 0:
+    raise SystemExit("Use an unprivileged Python with assertions enabled.")
+source = Path("build/final")
+package = "cb0bece29ade9fc3a0c86fe1fc38569736c80eff95b4e3e26a40f01c9ff0eade"
+for name, digest in (
+    ("tests/turns.inc", "e9256292db67905c4b52e68628788f01af7df8cdea61213023378e967d837a99"),
+    ("tests/live.cpp", "8a2a6cae23501abbc7cac9a78ea593657a2efb9b0864ce69d9090043b0077a22"),
+    ("tools/live.py", "4aa3ec9f96cc54c6d07b7dab2c5b3e13a9517824ba98d752c1253693d3f00812"),
+    ("tools/results.py", "e7ff68a6a1de8cb87a14150f395aec89bf8ca4656c07e2d574c8dfd3340778ed"),
+    ("tests/test_results.py", "5d54e55f3a33b06ae2fb4949085ec627c267b136fbc8794f2671581cac053952"),
+):
+    assert hashlib.sha256((source / name).read_bytes()).hexdigest() == digest
+
+# No call to the driver's selection or progress logic for expected outcomes.
+rows = []
+for line in (source / "tests/turns.inc").read_text().splitlines()[1:]:
+    fields = line[1:-2].replace("TRIPLE", "1").replace("SIBLINGS", "2").split(",")
+    rows.append(tuple(map(int, fields)) + (0,) * (8 - len(fields)))
+assert len(set(rows)) == len(rows) == 18
+plan = [(base, *row) for base in (0x81000000, 0x81200000) for row in rows]
+assert plan[25] == (0x81200000, 2, 1, 2, 1, 0, 128, 1, 0)
+
+fixture = '''
+import unittest
+from functools import partialmethod
+
+class Extra(unittest.TestCase):
+    def test_body(self):
+        print("BODY")
+
+    {prefix}def cleanup(self, name):
+        print(name)
+
+    tearDown = partialmethod(cleanup, "CLEANUP")
+'''
+trace = r'''
+    fprintf(stderr, "ROW %u %d %d %d %d %d %d %d %d\n",
+            observed_base, seat, pick, arrows, cpu, board, tag, expected, int(overlap));
+    if (getenv("FAIL_ROW") && observed_base == 0x81200000u && seat == 2 && pick == 1)
+        std::exit(23);
+'''
+
+with tempfile.TemporaryDirectory(dir="build") as temp:
+    tree = Path(temp) / "probe"
+    shutil.copytree(source, tree)
+    unit = tree / "tests/live.cpp"
+    code = unit.read_text()
+    for old, new in (
+        ("static int calls, logs;", "static unsigned observed_base;\nstatic int calls, logs;"),
+        ("    calls = logs = 0;", trace + "    calls = logs = 0;"),
+        ("        for (auto t : turns)", "        observed_base = unsigned(addr);\n        for (auto t : turns)"),
+        ("!fflush(progress));", '!fflush(progress));\n    fprintf(stderr, "MARK %c\\n", event);'),
+    ):
+        assert code.count(old) == 1
+        code = code.replace(old, new)
+    unit.write_text(code)
+    for bad_hook, bad_row in ((True, True), (True, False), (False, True), (False, False)):
+        (tree / "tests/test_extra.py").write_text(fixture.format(prefix="async " if bad_hook else ""))
+        env = os.environ.copy()
+        env.pop("FAIL_ROW", None)
+        if bad_row:
+            env["FAIL_ROW"] = "1"
+        run = subprocess.run([sys.executable, "-BS", "-m", "tools.live", "--with-native"],
+                             cwd=tree, env=env, capture_output=True, text=True, timeout=180)
+        out, err = run.stdout, run.stderr
+        assert run.returncode == int(bad_hook or bad_row)
+        assert package + "  build/trinity_ai.nrm" in out
+        assert out.splitlines().count("BODY") == 1
+        assert out.splitlines().count("CLEANUP") == int(not bad_hook)
+        assert ("setUp and tearDown run synchronously." in err) == bad_hook
+        assert "was never awaited" not in err
+        assert ("returned non-zero exit status 23" in err) == bad_row
+        expected = []
+        for i, row in enumerate(plan):
+            expected.extend(("MARK >", "ROW " + " ".join(map(str, row))))
+            if bad_row and i == 25:
+                break
+            expected.append("MARK +")
+        assert [s for s in err.splitlines() if s.startswith(("MARK ", "ROW "))] == expected
+        records = [s for s in out.splitlines() if s.startswith("[trinity-ai]")]
+        passed = 25 if bad_row else 36
+        assert len(records) == sum(r[-2] for r in plan[:passed])
+        observed = {name: tuple(map(int, values)) for name, *values in re.findall(
+            r"^(.+?): (\d+) passed, (\d+) failed, (\d+) not run$", out, re.M)}
+        overall = (388 + 32 - int(bad_hook) + passed, int(bad_hook) + int(bad_row), 10 * int(bad_row))
+        assert observed == {"Python": (32 - int(bad_hook), int(bad_hook), 0),
+                            "tests/observer.c": (388, 0, 0),
+                            "tests/live.cpp": (passed, int(bad_row), 10 * int(bad_row)),
+                            "Overall": overall}
+        print("async", bad_hook, "fault", bad_row, "records", len(records),
+              "counts", overall, "exit", run.returncode, flush=True)

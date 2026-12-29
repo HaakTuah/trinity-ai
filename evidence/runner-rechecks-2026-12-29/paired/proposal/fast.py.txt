@@ -1,0 +1,69 @@
+"""Exercise SIGINT near waitpid with a fast C child. Linux, final paired proposal only."""
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+if sys.platform != "linux" or os.geteuid() == 0 or not __debug__:
+    sys.exit("Use unprivileged Linux with assertions enabled.")
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    sys.exit("External network denial required")
+
+PROGRAM = r"""
+#include <signal.h>
+#include <unistd.h>
+#include <stdlib.h>
+static void finish(int sig) {
+    if (write(STDOUT_FILENO, "exiting 23", 10) != 10) _exit(94);
+    _exit(23);
+}
+int main(void) {
+    int leader = getppid();
+    if (leader <= 1 || getpgrp() != leader || getsid(0) != leader ||
+        !getenv("LEADER") || atoi(getenv("LEADER")) != leader) return 90;
+    if (signal(SIGINT, finish) == SIG_ERR) return 91;
+    if (getppid() != leader || killpg(leader, SIGINT)) return 92;
+    return 93;
+}
+"""
+DRIVER = """
+import os, sys
+from pathlib import Path
+from tools import live
+leader = os.getpid()
+assert leader == os.getsid(0) == os.getpgrp() > 1 and os.getppid() == int(sys.argv[1])
+os.environ["LEADER"] = str(leader)
+work = Path(sys.argv[2])
+with (work / "records").open("wb") as out:
+    live.run_child(work, out)
+"""
+
+with TemporaryDirectory(dir="build") as tmp:
+    work = Path(tmp).resolve()
+    subprocess.run(["cc", "-x", "c", "-", "-o", work / "live"], input=PROGRAM, text=True, check=True, timeout=10)
+    for i in range(30):
+        with subprocess.Popen([sys.executable, "-BS", "-c", DRIVER, str(os.getpid()), work],
+                              cwd=sys.argv[1], start_new_session=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            try:
+                out, err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                if proc.returncode is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                raise
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise SystemExit("Driver group still exists")
+        assert (work / "records").read_bytes() == b"exiting 23", i
+        assert proc.returncode == -2 and "status 23" in err and "KeyboardInterrupt" in err, (i, err[-500:])
+    print(sys.version.split()[0], "30 accelerated SIGINT exits retained child status 23")

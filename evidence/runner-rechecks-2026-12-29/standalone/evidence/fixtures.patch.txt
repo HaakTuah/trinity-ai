@@ -1,0 +1,105 @@
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -11,6 +11,7 @@
+ from contextlib import ExitStack
+ from dataclasses import dataclass
+ from functools import wraps
++from unittest.mock import patch
+ 
+ 
+ @dataclass
+@@ -48,12 +49,19 @@
+     if value is not None:
+         if inspect.iscoroutine(value):
+             value.close()
+-        raise TypeError("Test returned a value. Mend: Run its body and assertions before returning None.")
++        raise TypeError("Test returned a value. Cannot verify execution. Mend: Run its assertions and return None.")
++
++
++def bind(test, name, replacement, restore):
++    # Plain attributes and slots can be restored without calling a property setter.
++    attribute = inspect.getattr_static(test, name, None)
++    if inspect.isdatadescriptor(attribute) and not inspect.ismemberdescriptor(attribute):
++        return False
++    restore.enter_context(patch.object(test, name, replacement))
++    return getattr(test, name) is replacement
+ 
+ 
+ def check_method(test, restore):
+-    # Check what the method returns, even behind decorators or a warning
+-    # filter. Bind only on this instance and restore its previous attribute.
+     if not isinstance(test, unittest.TestCase):
+         return
+     name = "_testFunc" if isinstance(test, unittest.FunctionTestCase) else test._testMethodName
+@@ -67,16 +75,16 @@
+     async def awaited(*args, **kwargs):
+         require_none(await method(*args, **kwargs))
+ 
+-    attrs = vars(test)
+-    if name in attrs:
+-        restore.callback(attrs.__setitem__, name, attrs[name])
+-    else:
+-        restore.callback(attrs.pop, name, None)
++    def misplaced():
++        raise TypeError("setUp and tearDown run synchronously. "
++                        "Mend: Use asyncSetUp or asyncTearDown on IsolatedAsyncioTestCase.")
++
+     asynchronous = inspect.iscoroutinefunction(method) and isinstance(test, unittest.IsolatedAsyncioTestCase)
+-    bound = awaited if asynchronous else checked
+-    attrs[name] = bound
+-    # A slot or descriptor can take precedence over the instance dictionary.
+-    return getattr(test, name) is bound
++    guarded = bind(test, name, awaited if asynchronous else checked, restore)
++    for hook in ("setUp", "tearDown"):
++        if inspect.iscoroutinefunction(getattr(test, hook)):
++            guarded = bind(test, hook, misplaced, restore) and guarded
++    return guarded
+ 
+ 
+ class Cases(unittest.TextTestResult):
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -134,6 +134,43 @@
+         self.assertEqual(outcome, (results.Counts(failed=1), False))
+         self.assertIn("Cannot verify", output.getvalue())
+         self.assertNotIn("runTest", vars(case))
++
++    def test_slotted_method_runs_and_is_restored(self):
++        class Slotted(unittest.TestCase):
++            __slots__ = ("runTest",)
++
++            def __init__(self, body):
++                super().__init__()
++                self.runTest = body
++
++        calls = []
++        case = Slotted(lambda: calls.append(1))
++        original = case.runTest
++        self.assertEqual(results.python_cases(unittest.TestSuite([case]), StringIO()), (results.Counts(1), True))
++        self.assertEqual(calls, [1])
++        self.assertIs(case.runTest, original)
++        self.assertNotIn("runTest", vars(case))
++
++    def test_synchronous_teardown_cannot_discard_a_coroutine(self):
++        calls = []
++
++        class Example(unittest.IsolatedAsyncioTestCase):
++            async def runTest(self):
++                calls.append("test")
++
++        async def misplaced():
++            calls.append("teardown")
++            self.fail("state leaked")
++
++        output = StringIO()
++        case = Example()
++        with patch.object(case, "tearDown", misplaced):
++            outcome = results.python_cases(unittest.TestSuite([case]), output)
++            self.assertIs(case.tearDown, misplaced)
++        self.assertEqual(outcome, (results.Counts(failed=1), False))
++        self.assertEqual(calls, ["test"])
++        self.assertIn("asyncTearDown", output.getvalue())
++        self.assertNotIn("tearDown", vars(case))
+ 
+     def test_failure_with_test_case_data(self):
+         class Example(unittest.TestCase):

@@ -1,0 +1,110 @@
+// Offline #16 + typed runner selection probe. Synthetic one-path inputs, no hosted execution.
+// Place in build/ beside core/ (unchanged with locked packages), paired/{tests,tools}/ and map-{merged,header}.json.
+// Run from #16 root with one map name under a network-denied, credential-free guard.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync, readdirSync} from 'node:fs';
+import {git} from './core/scripts/select-passed.mjs';
+import {installed} from './core/scripts/packages.mjs';
+import {parseYaml} from './core/scripts/parse-yaml.mjs';
+import {parseConfig, standing} from './core/scripts/shape.mjs';
+import {isCode} from './core/scripts/shape-readers.mjs';
+import {survey} from './core/scripts/shape-survey.mjs';
+import {matcher} from './core/scripts/select-matcher.mjs';
+import {links, reached, selection} from './core/scripts/select-reach.mjs';
+import {hurry} from './core/scripts/hurry.mjs';
+const read = f => readFileSync('build/'+f,'utf8');
+const sha = text => createHash('sha256').update(text).digest('hex');
+assert.equal(process.version,'v24.22.3');
+assert.equal(process.env.CORE_PACKAGES_UNREACHED,'1');
+assert.equal(process.env.CORE_PRIVATE,'false');
+assert.equal(git(['rev-parse','HEAD']).trim(),'b4e52f65143d5ae920364cff91db03074d42e219');
+assert.equal(sha(read('core/scripts/select-reach.mjs')),'49cf4f0ee143f7d40dbed300dbedc5e2b2f41696b9b85b197067f7e6875f06e1');
+for (const name of ['yaml','web-tree-sitter','tree-sitter-python']) assert.ok(installed(name),name);
+const map = process.argv[2];
+assert.ok(['merged','header'].includes(map));
+const raw=read('map-'+map+'.json');
+assert.equal(sha(raw),map==='merged'?'53d826fe7ddc5a4deb2803433abcde6bcdfe0cde80d2d78a7718040b256fa08a':'eea4db11d02b09172ccd26db01d475de3360f857831c13b8dc6fcdcb3fd66cd0');
+const config=parseConfig(raw,'checks/shape.json');
+const {texts,tests,missing}=standing(config);
+assert.equal(missing,null);
+const proof=[...config.select.proof].sort();
+const paths=['tests/guest.hpp','tests/automatic.hpp','tests/turns.inc','tests/test_results.py','tools/results.py','tools/live.py'];
+const source=f=>read('paired/'+f);
+const typed={'tools/live.py':'53520fea0f724018213c443c507dcbb03d298187bb20b76e36d4b6b9bfe40aa4',
+  'tools/results.py':'88e4eea87f5db0aa0ff2d4d89882345793b2540c7d4341aa14c0f055c60efd75',
+  'tests/test_results.py':'a77dec1d3511e9329634b8cb72c52d6326dd1904ae108c9bfe49249742202d52',
+  'tests/live.cpp':'4b0ba44808c0ee876375f07659b281b765a96115b446e02bf9f28100600413e8'};
+for(const [f,digest] of Object.entries(typed)) assert.equal(sha(source(f)),digest);
+const files=['tests','tools'].flatMap(dir=>readdirSync('build/paired/'+dir).map(f=>dir+'/'+f));
+assert.deepEqual(files.sort(),[...new Set([...tests,...Object.keys(texts),'tests/test_results.py','tests/turns.inc','tools/results.py'])].sort());
+// Pin all 14 source files, including both headers and the turn list. The manifest is sorted by path.
+const inventory=files.map(f=>sha(source(f))+'  '+f+'\n').join('');
+assert.equal(sha(inventory),'8457dc9968925c394a503d2b7b4ec0bb9835cac94e09962d2935b8860f1785c0');
+for (const f of files) {
+  if (matcher(config.tests)(f)) tests.add(f);
+  if (isCode(f) && matcher(config.code)(f)) texts[f]=source(f);
+}
+assert.deepEqual([...tests].sort(),[...proof,...paths.slice(0,3)].sort());
+assert.equal(tests.size,9);
+assert.equal(Object.keys(texts).length,9);
+assert.match(source('tests/live.cpp'),/#include "automatic.hpp"/);
+assert.match(source('tests/automatic.hpp'),/#include "guest.hpp"/);
+assert.match(source('tests/live.cpp'),/#include "turns.inc"/);
+assert.match(source('tools/live.py'),/Path\("tests\/turns.inc"\)\.read_text/);
+const wfText=git(['show','fe04a9a4dcea7472159353ccff6d298c3c0b5aed:.github/workflows/observer.yml']);
+assert.equal(sha(wfText),'c52dfdccab4b22af14ce9153f025a67bad439c8d0cc71957630495c02bffddd6');
+const steps=parseYaml(wfText,{strict:true}).jobs.build.steps;
+const [,,,native,setup,prepare,live,alone,pkg]=steps;
+assert.equal(setup.if,undefined);
+assert.equal(prepare.id,'prepare');
+assert.equal(live.id,'live');
+assert.equal(live.if,'!cancelled() && ('+prepare.if+')');
+assert.equal(alone.if,"!cancelled() && steps.live.outcome == 'skipped' && env.NATIVE == '1'");
+assert.equal(pkg.if,"steps.live.outcome == 'skipped'");
+assert.match(prepare.run,/python3 -B -m tools.live --prepare/);
+assert.match(live.env.UNPREPARED,/steps\.prepare\.outcome != 'success' && '1' \|\| ''/);
+assert.ok(live.run.includes('tools.live ${NATIVE:+--with-native} ${UNPREPARED:+--unprepared}'));
+assert.ok(native.run.includes('NATIVE=1'));
+// Return the matching terms of these two literal disjunctions, without running any shell.
+const hits=(condition,run)=>condition.split(' || ').flatMap(term=>{
+  if(term==="env.RUN == 'all'") return run==='all'?['all']:[];
+  const m=/^contains\(env\.RUN, '( tests\/[\w.]+ )'\)$/.exec(term);
+  assert.ok(m,term);
+  return run.includes(m[1])?[m[1].trim()]:[];
+});
+const graph=survey(texts,config,tests,hurry({files:new Set(paths)}));
+const linked=links(texts,tests,graph.reach);
+const reachedBy=reached(tests,linked);
+assert.ok(graph.reach.get('tests/test_results.py').has('tools/live.py'));
+assert.ok(graph.reach.get('tools/live.py').has('tools/results.py'));
+assert.ok(linked.get('tools/setup.py').has('tools/live.py'));
+assert.ok(!graph.reach.get('tools/setup.py')?.has('tools/live.py'));
+console.log(map, 'proof RUN',JSON.stringify(' '+proof.join(' ')+' '));
+console.log('imports',JSON.stringify(['tests/test_results.py','tools/live.py'].map(f=>[f,...graph.reach.get(f)])));
+for(const f of paths) {
+  const s=selection({texts,tests,changed:[f],config,copy:'core/',watch:hurry({files:new Set([f])})});
+  assert.equal(s.all,!isCode(f));
+  if(s.all) assert.ok(s.why.includes('no code the readers follow, or is gone'));
+  else for(const t of proof) assert.ok(s.why.get(t).startsWith('never selected out'));
+  assert.deepEqual(s.tests,s.all?[...tests].sort():proof);
+  const run=s.all?'all':' '+s.tests.join(' ')+' ';
+  const expected=s.all?['all']:['tests/live.cpp'];
+  assert.deepEqual(hits(native.if,run).sort(),s.all?['all']:proof.filter(t=>t!=='tests/live.cpp'));
+  assert.deepEqual(hits(prepare.if,run),expected);
+  assert.deepEqual(hits(live.if.slice('!cancelled() && ('.length,-1),run),expected);
+  const from=[...reachedBy].filter(([t,to])=>t!==f && to.has(f)).map(([t])=>t);
+  console.log(f,s.all?'all':'proof','native=yes prepare/live='+expected[0],'other selector routes',JSON.stringify(from));
+}
+// Supplemental comparisons. Read the path terms only, with no shell or workflow execution.
+const combined=selection({texts,tests,changed:paths.slice(3),config,copy:'core/',watch:hurry({files:new Set(paths.slice(3))})});
+assert.equal(combined.all,false);
+assert.deepEqual(combined.tests,proof);
+console.log("three changed files", JSON.stringify(combined.tests));
+for (const [run,want] of [[" tests/turns.inc ",["tests/turns.inc"]],[" tests/turns.inc.old ",[]],[" tests/notturns.inc ",[]],[" tests/automatic.hpp ",[]],[" tests/guest.hpp ",[]],["none",[]]]) {
+  const got=hits(prepare.if,run);
+  assert.deepEqual(hits(native.if,run),[]);
+  assert.deepEqual(got,want);
+  assert.deepEqual(hits(live.if.slice('!cancelled() && ('.length,-1),run),want);
+  console.log("synthetic literal",JSON.stringify(run),"native=no prepare/live=",JSON.stringify(got));
+}

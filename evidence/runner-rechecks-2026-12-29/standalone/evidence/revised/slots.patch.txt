@@ -1,0 +1,86 @@
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -53,11 +53,15 @@
+ 
+ 
+ def bind(test, name, replacement, restore):
+-    # Plain attributes and slots can be restored without calling a property setter.
+     attribute = inspect.getattr_static(test, name, None)
+-    if inspect.isdatadescriptor(attribute) and not inspect.ismemberdescriptor(attribute):
++    if inspect.ismemberdescriptor(attribute):
++        # patch.object would restore a hidden dictionary entry into the slot.
++        restore.callback(attribute.__set__, test, attribute.__get__(test))
++        attribute.__set__(test, replacement)
++    elif inspect.isdatadescriptor(attribute):
+         return False
+-    restore.enter_context(patch.object(test, name, replacement))
++    else:
++        restore.enter_context(patch.object(test, name, replacement))
+     return getattr(test, name) is replacement
+ 
+ 
+@@ -82,7 +86,11 @@
+     asynchronous = inspect.iscoroutinefunction(method) and isinstance(test, unittest.IsolatedAsyncioTestCase)
+     guarded = bind(test, name, awaited if asynchronous else checked, restore)
+     for hook in ("setUp", "tearDown"):
+-        if inspect.iscoroutinefunction(getattr(test, hook)):
++        # setUp can initialize a slot or data needed by a tearDown property.
++        declared = inspect.getattr_static(test, hook, None)
++        if inspect.ismemberdescriptor(declared) or isinstance(declared, (staticmethod, classmethod)):
++            declared = getattr(test, hook, None)
++        if inspect.iscoroutinefunction(declared):
+             guarded = bind(test, hook, misplaced, restore) and guarded
+     return guarded
+ 
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -150,6 +150,49 @@
+         self.assertEqual(calls, [1])
+         self.assertIs(case.runTest, original)
+         self.assertNotIn("runTest", vars(case))
++
++    def test_reused_slot_keeps_its_own_value_over_a_dictionary_entry(self):
++        calls = []
++
++        class Slotted(unittest.TestCase):
++            __slots__ = ("runTest",)
++
++            def __init__(self):
++                super().__init__()
++                self.runTest = self.check
++                vars(self)["runTest"] = lambda: calls.append("fallback")
++
++            def check(self):
++                calls.append("original")
++                self.assertLess(len(calls), 2, "second call failed")
++
++        case = Slotted()
++        original = case.runTest
++        fallback = vars(case)["runTest"]
++        output = StringIO()
++        outcome = results.python_cases(unittest.TestSuite([case, case]), output)
++        self.assertEqual(calls, ["original", "original"])
++        self.assertIs(case.runTest, original)
++        self.assertIs(vars(case)["runTest"], fallback)
++        self.assertEqual(outcome, (results.Counts(1, 1), False))
++        self.assertIn("second call failed", output.getvalue())
++
++    def test_teardown_slot_is_initialized_in_setup(self):
++        calls = []
++
++        class Example(unittest.TestCase):
++            __slots__ = ("tearDown",)
++
++            def setUp(self):
++                calls.append("setup")
++                setattr(self, "tearDown", lambda: calls.append("cleanup"))
++
++            def runTest(self):
++                calls.append("body")
++
++        outcome = results.python_cases(unittest.TestSuite([Example(), Example()]), StringIO())
++        self.assertEqual(calls, ["setup", "body", "cleanup"] * 2)
++        self.assertEqual(outcome, (results.Counts(2), True))
+ 
+     def test_synchronous_teardown_cannot_discard_a_coroutine(self):
+         calls = []

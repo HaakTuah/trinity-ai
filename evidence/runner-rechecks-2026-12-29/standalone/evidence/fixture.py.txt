@@ -1,0 +1,56 @@
+"""#18. Verify what actually runs when coroutine fixtures are named as synchronous hooks."""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+SOURCE = """import unittest
+
+class Example(unittest.IsolatedAsyncioTestCase):
+    async def test_one(self):
+        print("ran body")
+
+    async def {hook}(self):
+        print("ran hook")
+        self.assertTrue({ok}, "fixture assertion")
+"""
+
+
+def verify(root, hook, ok, corrected):
+    (root / "tests/test_fixture.py").write_text(SOURCE.format(hook=hook, ok=ok))
+    run = subprocess.run([sys.executable, "-BS", "-m", "tools.results"], cwd=root, timeout=15,
+                         capture_output=True, text=True)
+    effects = [line[4:] for line in run.stdout.splitlines() if line.startswith("ran ")]
+    missed = hook in ("setUp", "tearDown")
+    warned = "was never awaited" in run.stderr
+    failed = corrected if missed else not ok
+    expected = ["body"] if missed else ["body", "hook"]
+    if hook == "setUp" and corrected:
+        expected = []
+    if hook == "asyncSetUp":
+        expected = ["hook", "body"] if ok else ["hook"]
+    print(hook, "assertion", ok, "effects", effects, "exit", run.returncode, "warning", warned,
+          *[line for line in run.stdout.splitlines() if line.startswith(("Python:", "Overall:"))])
+    assert effects == expected and warned == (missed and not corrected)
+    assert run.returncode == int(failed)
+    assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in run.stdout
+    assert f"Python: {int(not failed)} passed, {int(failed)} failed, 0 not run" in run.stdout
+    assert f"Overall: {389 - failed} passed, {int(failed)} failed, 0 not run" in run.stdout
+    if failed:
+        assert ("Mend: Use asyncSetUp" if missed else "fixture assertion") in run.stderr
+
+
+if __name__ == "__main__":
+    assert __debug__ and sys.argv[2] in ("typed", "candidate")
+    tree = Path(sys.argv[1])
+    print(sys.version.split()[0], sys.argv[2])
+    with TemporaryDirectory(dir="build") as work:
+        root = Path(work)
+        for name in ("tools/results.py", "Makefile", "tests/observer.c", "src/observer.c"):
+            (root / name).parent.mkdir(exist_ok=True)
+            shutil.copyfile(tree / name, root / name)
+        for hook in ("setUp", "tearDown", "asyncSetUp", "asyncTearDown"):
+            verify(root, hook, False, sys.argv[2] == "candidate")
+            if hook.startswith("async"):
+                verify(root, hook, True, sys.argv[2] == "candidate")

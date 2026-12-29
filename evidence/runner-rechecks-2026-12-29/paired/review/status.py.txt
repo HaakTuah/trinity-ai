@@ -1,0 +1,36 @@
+"""Check if a nonzero packaged exit reaches the CLI when SIGCHLD is inherited as ignored."""
+import os, pathlib, resource, shutil, socket, subprocess, sys, tempfile
+
+if not __debug__ or sys.platform != "linux" or not os.geteuid() or resource.getrlimit(resource.RLIMIT_CORE)[0]:
+    sys.exit("Use unprivileged Linux with assertions and no core dumps.")
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    sys.exit("External network denial required.")
+
+wrapper = """import os, signal, sys
+signal.signal(signal.SIGCHLD, getattr(signal, sys.argv[1]))
+os.execv(sys.executable, [sys.executable, "-BS", "-m", "tools.live", "--with-native"])
+"""
+with tempfile.TemporaryDirectory(dir="build") as tmp:
+    root = pathlib.Path(tmp) / "copy"
+    shutil.copytree(sys.argv[1], root, ignore=shutil.ignore_patterns("*.o", "*.elf", "*.nrm", "test_observer"))
+    path = root / "tests/live.cpp"
+    old = path.read_text()
+    end = "    munmap(rdram, RAM);"
+    assert old.count(end) == 1
+    path.write_text('#include <unistd.h>\n' + old.replace(end, end + r"""
+    if (write(2, "witness 23\n", 11) != 11) _exit(96);
+    _exit(23);"""))
+    for mode in ("SIG_DFL", "SIG_IGN"):
+        r = subprocess.run([sys.executable, "-IBS", "-c", wrapper, mode],
+                           cwd=root, capture_output=True, text=True, timeout=120)
+        assert r.stderr.splitlines().count("witness 23") == 1, r.returncode
+        assert r.stdout.splitlines().count("Overall: 487 passed, 0 failed, 0 not run") == 1
+        print(mode, "driver", r.returncode, "487 passes, status 23 visible", "exit status 23" in r.stderr, flush=True)
+        if mode == "SIG_DFL":
+            assert r.returncode == 1 and "exit status 23" in r.stderr
+        else:
+            assert r.returncode == 0 and "exit status 23" not in r.stderr

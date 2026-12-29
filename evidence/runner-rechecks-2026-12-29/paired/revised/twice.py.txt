@@ -1,0 +1,51 @@
+"""Check whether a second SIGINT can bypass cleanup of a still-running packaged child."""
+import os, resource, socket, subprocess, sys, tempfile
+from pathlib import Path
+
+if not __debug__ or sys.platform != "linux" or not os.geteuid() or resource.getrlimit(resource.RLIMIT_CORE)[0]:
+    sys.exit("Use unprivileged Linux with assertions and no core dumps.")
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    sys.exit("External network denial required.")
+
+driver = """
+from tools import live
+from pathlib import Path
+import os, sys
+assert os.getpid() == os.getsid(0) == os.getpgrp() > 1
+assert os.getppid() == int(sys.argv[1])
+os.environ["LEADER"] = str(os.getpid())
+with open(os.devnull, "wb") as output:
+    live.run_child(Path(sys.argv[2]), output)
+"""
+child = f"""#!{sys.executable}
+import os, signal, time
+leader = int(os.environ["LEADER"])
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.alarm(3)
+for i in range(int(os.environ["PRESS"])):
+    time.sleep(0.05)
+    assert os.getppid() == leader == os.getsid(0) == os.getpgrp() > 1
+    os.kill(leader, signal.SIGINT)
+time.sleep(1)
+assert os.getppid() == leader
+os.write(2, b"child reached exit 23\\n")
+os._exit(23)
+"""
+with tempfile.TemporaryDirectory(dir="build") as tmp:
+    work = Path(tmp).resolve()
+    (work/"live").write_text(child)
+    (work/"live").chmod(0o700)
+    for n in (1, 2):
+        r = subprocess.run([sys.executable, "-BS", "-c", driver, str(os.getpid()), work],
+                           cwd=sys.argv[1], env=dict(os.environ, PRESS=str(n)), start_new_session=True,
+                           timeout=6, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        survived = "child reached exit 23" in r.stderr
+        status = "Packaged child status" in r.stderr
+        print(sys.version.split()[0], n, "SIGINT, driver", r.returncode, "child reached exit 23", survived,
+              "status visible", status)
+        assert r.returncode == -2 and "KeyboardInterrupt" in r.stderr
+        assert not survived and "Packaged child status -9" in r.stderr
