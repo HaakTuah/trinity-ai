@@ -1,0 +1,139 @@
+--- a/tests/live.cpp
++++ b/tests/live.cpp
+@@ -18,7 +18,7 @@
+ constexpr int SYS = 0xCD058, PLAYERS = 0xD1108, SEED = 0x97650;
+ static recomp_func_t *start, *add_arrow, *select_arrow, *finish;
+ static recomp_context saved;
+-static int calls, logs;
++static int calls, logs, selections;
+ static char output[100];
+ 
+ // Model just the two runtime boundaries. The hook reads the preserved v0.
+@@ -41,6 +41,7 @@
+     ctx.r2 = (gpr)(int64_t)result;
+     saved = ctx;
+     function(rdram, &ctx);
++    if (function == select_arrow) ++selections;
+     assert(ctx.r29 == saved.r29);
+ }
+ 
+@@ -74,8 +75,13 @@
+     return want;
+ }
+ 
++static int player_offset(int seat) {
++    assert(seat >= 0 && seat < 4);
++    return PLAYERS + 0x38 * seat;
++}
++
+ static void prepare(uint8_t *rdram, Trial t) {
+-    size_t player = PLAYERS + 0x38 * t.seat;
++    int player = player_offset(t.seat);
+     BYTE(SYS + 1) = t.board;
+     BYTE(SYS + 2) = 20;
+     BYTE(SYS + 3) = 3;
+@@ -90,13 +96,30 @@
+     memcpy(rdram + SEED, &seed, 4);
+ }
+ 
+-static void trial(uint8_t *rdram, Trial t) {
++// #10 needs a human at a supported fork. Two identical silent runs can use the wrong player.
++static void check_actor(const uint8_t *rdram, Trial t) {
++    assert(BYTE(SYS + 1) == t.board && BYTE(SYS + 0x4F) == t.tag);
++    int player = player_offset(t.seat);
++    assert(BYTE(SYS + 0xF) == t.seat && (BYTE(player + 4) & 1) == t.cpu);
++    if (!t.cpu) {
++        assert(t.board == 0 && t.tag == 0x80 && t.overlap == NONE);
++        assert(t.arrows == 2 && (t.pick == 0 || t.pick == 1));
++        int turn = BYTE(SYS + 3), total = BYTE(SYS + 2);
++        int chain = BYTE(player + 0xF), space = BYTE(player + 0x10);
++        assert(turn > 0 && turn <= total && total <= 127);
++        assert(chain <= 127 && space <= 127);
++        assert(chain != 15 - t.pick || space != 2 + t.pick);
++    }
++}
++
++static bool trial(uint8_t *rdram, Trial t) {
+     auto [seat, pick, arrows, cpu, board, tag, expected, overlap] = t;
+-    calls = logs = 0;
+-    size_t player = PLAYERS + 0x38 * seat;
++    calls = logs = selections = 0;
++    int player = player_offset(seat);
+     uint32_t seed = 0x10203040 + seat;
+     prepare(rdram, t);
+     assert(!mprotect(rdram, GAME, PROT_READ));
++    check_actor(rdram, t);
+     invoke(start, rdram);
+     if (overlap != NONE) {
+         invoke(start, rdram);
+@@ -118,12 +141,14 @@
+     invoke(finish, rdram);
+     assert(!memcmp(rdram + SEED, &seed, 4));
+     assert(!mprotect(rdram, GAME, PROT_READ | PROT_WRITE));
++    assert(selections == 1);
+     assert(calls == (overlap == NONE && board == 0 && cpu && arrows == 2 && tag == 0x80));
+     assert(logs == expected);
+     if (expected) {
+         assert(record(t) == output);
+         fputs(output, stdout);
+     }
++    return !cpu;
+ }
+ 
+ static std::vector<uint8_t> read_bytes(const char *path) {
+@@ -211,7 +236,9 @@
+     assert(code.size() + section.bss_size < 4096);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
+-        for (auto t : turns) trial(rdram, t);
++        int humans = 0;
++        for (auto t : turns) humans += trial(rdram, t);
++        assert(humans == 1);
+         assert(!mprotect(rdram + base, 4096, PROT_NONE));
+         printf("Base %08x passed 8 CPU choices and 10 negative controls with protected game RAM.\n", unsigned(addr));
+     }
+--- a/tests/automatic.hpp
++++ b/tests/automatic.hpp
+@@ -54,13 +54,13 @@
+     if (role != 'F') assert(ftell(stdout) == mark);
+ }
+ 
+-static void compare(uint8_t *rdram, int base, const LiveGeneratorOutput &plain,
++static bool compare(uint8_t *rdram, int base, const LiveGeneratorOutput &plain,
+                     const LiveGeneratorOutput &hooked, Trial t) {
+     int nest = t.overlap == TRIPLE ? 2 : t.overlap == SIBLINGS ? 3 : 0;
+     std::string leaf = std::string(t.arrows, 'A') + "S";
+     auto calls = nest == 2 ? "EE"+leaf : nest == 3 ? "E"+leaf+"E"+leaf : leaf;
+     auto hooks = nest == 2 ? "EEE"+leaf+"FFF" : nest == 3 ? "EE"+leaf+"FE"+leaf+"FF" : "E"+leaf+"F";
+-    int player = PLAYERS + 0x38 * t.seat;
++    int player = player_offset(t.seat);
+     constexpr gpr kseg = 0xffffffff80000000ull;
+     std::vector<uint8_t> game(GAME);
+     recomp_context control;
+@@ -84,6 +84,7 @@
+         ctx.r7 = t.arrows;
+         ctx.r15 = nest;
+         long mark = ftell(stdout);
++        check_actor(rdram, t);
+         active.at(index.at(OUTER))(rdram, &ctx);
+         assert(jumps == calls);
+         assert(dispatches == (enabled ? hooks : ""));
+@@ -107,6 +108,7 @@
+             assert(!memcmp(&control, &ctx, sizeof ctx));
+         }
+     }
++    return !t.cpu;
+ }
+ 
+ static void run(uint8_t *rdram, const Context &mod, LiveGeneratorOutput &native,
+@@ -144,7 +146,9 @@
+     auto hooked = compile(guest, in);
+     for (int base : bases) {
+         addr = load_mod(rdram, base, code);
+-        for (auto t : turns) compare(rdram, base, plain, hooked, t);
++        int human_pairs = 0;
++        for (auto t : turns) human_pairs += compare(rdram, base, plain, hooked, t);
++        assert(human_pairs == 1);
+         for (size_t i = 0; i < code.size(); ++i) assert(BYTE(base + i) == code[i]);
+         assert(!mprotect(rdram + base, 4096, PROT_NONE));
+         printf("Automatic hooks at %08x passed %zu paired synthetic turns.\n", unsigned(addr), std::size(turns));

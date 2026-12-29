@@ -1,0 +1,88 @@
+"""#18/#26. Distinguish rejection from callback execution in the standalone command."""
+from pathlib import Path
+from shutil import copyfile
+from subprocess import run
+from tempfile import TemporaryDirectory
+import sys
+
+source = '''import unittest
+
+def body():
+    print("BODY")
+
+async def misplaced():
+    print("ASYNC")
+    raise AssertionError("fixture assertion")
+
+def ordinary():
+    print("SYNC")
+
+class Late(unittest.TestCase):
+    def setUp(self):
+        self.tearDown = misplaced
+
+    def runTest(self):
+        body()
+
+class Ignored(unittest.FunctionTestCase):
+    def tearDown(self):
+        ordinary()
+
+class Property(unittest.TestCase):
+    def setUp(self):
+        self.callback = ordinary
+
+    @property
+    def tearDown(self):
+        print("LOOKUP")
+        return self.callback
+
+    def runTest(self):
+        body()
+
+class Isolated(unittest.IsolatedAsyncioTestCase):
+    async def runTest(self):
+        body()
+
+    async def asyncTearDown(self):
+        await misplaced()
+
+class IsolatedPass(Isolated):
+    async def asyncTearDown(self):
+        print("ASYNC")
+
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite([{}])
+'''
+
+tree, mode = sys.argv[1:]
+assert __debug__ and mode in ("before", "after")
+with TemporaryDirectory(dir="build") as work:
+    dest = Path(work)
+    for name in ("Makefile", "src/observer.c", "tests/observer.c", "tools/results.py"):
+        (dest / name).parent.mkdir(exist_ok=True)
+        copyfile(Path(tree) / name, dest / name)
+    for label, case, calls in (
+        ("late", "Late()", ["BODY"]),
+        ("function", "unittest.FunctionTestCase(body, tearDown=misplaced)", ["BODY"]),
+        ("synchronous", "unittest.FunctionTestCase(body, tearDown=ordinary)", ["BODY", "SYNC"]),
+        ("ignored", "Ignored(body, tearDown=misplaced)", ["BODY", "SYNC"]),
+        ("property", "Property()", ["BODY", "LOOKUP", "SYNC"]),
+        ("valid", "IsolatedPass()", ["BODY", "ASYNC"]),
+        ("isolated", "Isolated()", ["BODY", "ASYNC"]),
+    ):
+        (dest / "tests/test_dispatch.py").write_text(source.format(case))
+        p = run([sys.executable, "-BS", "-m", "tools.results"], cwd=dest,
+                timeout=15, text=True, capture_output=True)
+        target = label in ("late", "function")
+        rejected = target and mode == "after"
+        failed = int(rejected or label == "isolated")
+        events = [line for line in p.stdout.splitlines() if ":" not in line]
+        assert events == calls, (label, events)
+        assert p.returncode == failed, (label, p.returncode)
+        assert f"Python: {1-failed} passed, {failed} failed, 0 not run" in p.stdout
+        assert f"Overall: {389-failed} passed, {failed} failed, 0 not run" in p.stdout
+        assert ("was never awaited" in p.stderr) == (target and not rejected)
+        assert ("Mend: Use asyncSetUp" in p.stderr) == rejected
+        assert ("AssertionError: fixture assertion" in p.stderr) == (label == "isolated")
+        print(mode, label, p.returncode, *events)

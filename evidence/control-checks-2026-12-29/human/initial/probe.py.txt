@@ -1,0 +1,80 @@
+"""#10 at b4e52f65. Challenge the original 18 rows per path and load in disposable test copies."""
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+from contextlib import chdir, nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path.cwd()))
+from tools import live
+
+assert __debug__ and sys.argv[1:] in (["before"], ["after"])
+after = sys.argv[1] == "after"
+
+
+def inject(path, target, replacement):
+    data = path.read_text()
+    assert data.count(target) == 1, target
+    path.write_text(data.replace(target, replacement))
+
+
+with TemporaryDirectory(dir="build") as tmp:
+    root = Path(tmp).resolve()
+    tests = root / "tests"
+    tests.mkdir()
+    for name in ("live.cpp", "automatic.hpp", "guest.hpp"):
+        (tests / name).write_bytes((Path("tests") / name).read_bytes())
+    direct, auto = tests / "live.cpp", tests / "automatic.hpp"
+    inject(direct, "static char output", '''static std::string mode = std::getenv("MODE");
+static int changes;
+static char output''')
+    inject(direct, "invoke(select_arrow, rdram, pick);", '''if (!cpu && mode == "skip") ++changes;
+    else invoke(select_arrow, rdram, pick);''')
+    inject(direct, "munmap(rdram, RAM);", '''assert(changes == (mode == "clean" ? 0 : mode == "row" ? 1 : 2));
+    munmap(rdram, RAM);''')
+    inject(auto, "compare(rdram, base, plain, hooked, t);",
+           '''compare(rdram, base, plain, hooked,
+            mode == "row" && base == (18 << 20) && !t.cpu ? (++changes, turns[11]) : t);''')
+    inject(auto, "prepare(rdram, t);", '''if (!t.cpu && base == (18 << 20) && mode == "memory") {
+            prepare(rdram, turns[11]);
+            assert(BYTE(SYS + 1) == 1 && BYTE(player + 4) == 1);
+            ++changes;
+        } else prepare(rdram, t);
+        if (!t.cpu && base == (18 << 20) && mode == "flag") {
+            BYTE(player + 4) |= 2;
+            ++changes;
+        }''')
+
+    work = root / "jit"
+    work.mkdir()
+    compile_test = live.compile_test
+
+    def build(path):
+        with chdir(root):
+            compile_test(path)
+
+    live.compile_test = build
+    live.TemporaryDirectory = lambda **kw: nullcontext(work)
+    os.environ["MODE"] = "clean"
+    live.main()
+    ref = (work / "records").read_bytes()
+    assert ref.count(b"[trinity-ai]") == 32 and Path("build/results").read_bytes().endswith(ref)
+    assert hashlib.sha256((live.BUILD / live.NAME).read_bytes()).hexdigest() == (
+        "cb0bece29ade9fc3a0c86fe1fc38569736c80eff95b4e3e26a40f01c9ff0eade")
+    print("Guest stdout", len(ref), hashlib.sha256(ref).hexdigest(), file=sys.stderr)
+    for mode, error in (("memory", b"BYTE(SYS + 1) == t.board"), ("skip", b"selections == 1"),
+                        ("row", b"human_pairs == 1"), ("flag", None)):
+        with (work / "records").open("w+b") as out:
+            run = subprocess.run(["./live", (live.CACHE / "marioparty3.us.syms.toml").resolve()],
+                                 cwd=work, env=dict(os.environ, MODE=mode), timeout=60,
+                                 stdout=out, stderr=subprocess.PIPE)
+            out.seek(0)
+            if after and error:
+                assert run.returncode == -signal.SIGABRT and error in run.stderr, (mode, run.stderr)
+                print(mode, "SIGABRT", error.decode(), file=sys.stderr)
+            else:
+                assert run.returncode == 0 and out.read() == ref, (mode, run.returncode, run.stderr)
+                print(mode, "passed, identical stdout", file=sys.stderr)

@@ -1,0 +1,74 @@
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -65,6 +65,28 @@
+     return getattr(test, name) is replacement
+ 
+ 
++def check_fixture(test, hook, restore):
++    def misplaced():
++        raise TypeError("setUp and tearDown run synchronously. "
++                        "Mend: Use asyncSetUp or asyncTearDown on IsolatedAsyncioTestCase.")
++
++    # FunctionTestCase delegates to an optional callback and discards its return.
++    names = (hook, f"_{hook}Func") if isinstance(test, unittest.FunctionTestCase) else (hook,)
++    for name in names:
++        declared = inspect.getattr_static(test, name, None)
++        # Inspect bound standard descriptors, leaving properties to unittest.
++        if inspect.ismemberdescriptor(declared) or isinstance(declared, (partialmethod, staticmethod, classmethod)):
++            declared = getattr(test, name, None)
++        if not inspect.iscoroutinefunction(declared):
++            continue
++        if hook == "tearDown":
++            # Undo our guard before setup's cleanups. Keep stopTest as a fallback.
++            restore = restore.enter_context(ExitStack())
++            test.addCleanup(restore.close)
++        if not bind(test, name, misplaced, restore):
++            misplaced()
++
++
+ def check_method(test, restore):
+     if not isinstance(test, unittest.TestCase):
+         return
+@@ -73,31 +95,22 @@
+ 
+     @wraps(method)
+     def checked(*args, **kwargs):
+-        require_none(method(*args, **kwargs))
++        try:
++            require_none(method(*args, **kwargs))
++        finally:
++            check_fixture(test, "tearDown", restore)
+ 
+     @wraps(method)
+     async def awaited(*args, **kwargs):
+-        require_none(await method(*args, **kwargs))
+-
+-    def misplaced():
+-        raise TypeError("setUp and tearDown run synchronously. "
+-                        "Mend: Use asyncSetUp or asyncTearDown on IsolatedAsyncioTestCase.")
++        try:
++            require_none(await method(*args, **kwargs))
++        finally:
++            check_fixture(test, "tearDown", restore)
+ 
++    # Wait until the body exits to inspect tearDown, which setUp may replace.
++    check_fixture(test, "setUp", restore)
+     asynchronous = inspect.iscoroutinefunction(method) and isinstance(test, unittest.IsolatedAsyncioTestCase)
+-    guarded = bind(test, name, awaited if asynchronous else checked, restore)
+-    for hook in ("setUp", "tearDown"):
+-        # setUp can initialize a slot or data needed by a tearDown property.
+-        declared = inspect.getattr_static(test, hook, None)
+-        if inspect.ismemberdescriptor(declared):
+-            declared = getattr(test, hook, None)
+-        # Before Python 3.13 iscoroutinefunction misses partialmethod itself.
+-        if isinstance(declared, partialmethod):
+-            declared = declared.func
+-        if isinstance(declared, (staticmethod, classmethod)):
+-            declared = declared.__func__
+-        if inspect.iscoroutinefunction(declared):
+-            guarded = bind(test, hook, misplaced, restore) and guarded
+-    return guarded
++    return bind(test, name, awaited if asynchronous else checked, restore)
+ 
+ 
+ class Cases(unittest.TextTestResult):

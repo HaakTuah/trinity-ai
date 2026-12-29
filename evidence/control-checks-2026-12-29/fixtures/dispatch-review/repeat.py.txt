@@ -1,0 +1,46 @@
+"""#18. Confirm the state after a temporary late teardown override on a repeated case."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from shutil import copyfile
+from subprocess import run
+import sys
+
+source = """import unittest
+from unittest.mock import patch
+
+async def late():
+    print("entered async")
+    raise AssertionError("unreached")
+
+class Case(unittest.TestCase):
+    first = True
+    def setUp(self):
+        if self.first:
+            self.first = False
+            self.enterContext(patch.object(self, "tearDown", late))
+        else:
+            print("late persisted", self.tearDown is late)
+    def runTest(self):
+        print("body")
+    def tearDown(self):
+        print("ordinary teardown")
+
+def load_tests(loader, tests, pattern):
+    case = Case()
+    return unittest.TestSuite([case, case])
+"""
+for arg in sys.argv[1:]:
+    tree=Path(arg)
+    with TemporaryDirectory(dir="build") as work:
+        root=Path(work)
+        for f in ("Makefile","src/observer.c","tests/observer.c","tools/results.py"):
+            (root/f).parent.mkdir(exist_ok=True)
+            copyfile(tree/f,root/f)
+        (root/"tests/test_repeat.py").write_text(source)
+        p=run([sys.executable,"-BS","-m","tools.results"],cwd=root,timeout=15,
+              capture_output=True,text=True)
+        print(sys.version.split()[0],tree.name,"exit",p.returncode,
+              "warning","was never awaited" in p.stderr,"remedies",p.stderr.count("Mend: Use asyncSetUp"))
+        print(p.stdout.strip())
+        assert p.stdout.splitlines().count("body")==2
+        assert "tests/observer.c: 388 passed, 0 failed, 0 not run" in p.stdout
